@@ -184,8 +184,8 @@ class ExampleUnitTest {
     fun qabiltooSeedMembers_importsAll21MembersAndHelpers() {
         val all21 = com.example.qabiltoo.QabiltooSeedMembers.ALL_21_MEMBERS
         assertEquals(21, all21.size)
-        assertEquals(10, all21.count { it.gender == "female" && it.role == "member" })
-        assertEquals(10, all21.count { it.gender == "male" && it.role == "member" })
+        assertEquals(10, all21.count { it.gender == "FEMALE" && it.role == "member" })
+        assertEquals(10, all21.count { it.gender == "MALE" && it.role == "member" })
         assertEquals(1, all21.count { it.role == "admin" })
 
         val state = QabiltooUiState(currentUserId = "uid_test")
@@ -355,22 +355,22 @@ class ExampleUnitTest {
 
     @Test
     fun discoverOppositeGenderAndBlocking_andNikahForeverSearch_workAccurately() {
-        val groomMe = com.example.qabiltoo.QabiltooSeedMembers.ALL_21_MEMBERS.first { it.gender == "male" && it.role != "admin" }
+        val groomMe = com.example.qabiltoo.QabiltooSeedMembers.ALL_21_MEMBERS.first { it.gender == "MALE" && it.role != "admin" }
             .copy(id = "uid_groom_me")
-        val brideMe = com.example.qabiltoo.QabiltooSeedMembers.ALL_21_MEMBERS.first { it.gender == "female" && it.role != "admin" }
+        val brideMe = com.example.qabiltoo.QabiltooSeedMembers.ALL_21_MEMBERS.first { it.gender == "FEMALE" && it.role != "admin" }
             .copy(id = "uid_bride_me")
 
-        // Groom logged in -> sees only Brides even if client filter tries gender = "male"
+        // Groom logged in -> sees only Brides even if client filter tries gender = "MALE"
         val groomState = QabiltooUiState(
             currentUserId = "uid_groom_me",
             myProfile = groomMe,
             blockedProfileIds = setOf("seed_f1"),
-            advancedFilters = com.example.qabiltoo.AdvancedFilterState(gender = "male"),
+            advancedFilters = com.example.qabiltoo.AdvancedFilterState(gender = "MALE"),
         )
         assertTrue(groomState.discoverProfiles.isNotEmpty())
-        assertTrue(groomState.discoverProfiles.all { it.gender == "female" && it.id != "seed_f1" })
-        assertTrue(groomState.curatedMatches.all { it.gender == "female" && it.id != "seed_f1" })
-        assertTrue(groomState.filteredProfiles.all { it.gender == "female" && it.id != "seed_f1" })
+        assertTrue(groomState.discoverProfiles.all { it.gender == "FEMALE" && it.id != "seed_f1" })
+        assertTrue(groomState.curatedMatches.all { it.gender == "FEMALE" && it.id != "seed_f1" })
+        assertTrue(groomState.filteredProfiles.all { it.gender == "FEMALE" && it.id != "seed_f1" })
 
         // Bride logged in -> sees only Grooms
         val brideState = QabiltooUiState(
@@ -378,18 +378,18 @@ class ExampleUnitTest {
             myProfile = brideMe,
         )
         assertTrue(brideState.discoverProfiles.isNotEmpty())
-        assertTrue(brideState.discoverProfiles.all { it.gender == "male" })
-        assertTrue(brideState.curatedMatches.all { it.gender == "male" })
+        assertTrue(brideState.discoverProfiles.all { it.gender == "MALE" })
+        assertTrue(brideState.curatedMatches.all { it.gender == "MALE" })
 
         // Guest logged out -> mixed Grooms + Brides
         val guestState = QabiltooUiState()
-        assertTrue(guestState.discoverProfiles.any { it.gender == "female" })
-        assertTrue(guestState.discoverProfiles.any { it.gender == "male" })
+        assertTrue(guestState.discoverProfiles.any { it.gender == "FEMALE" })
+        assertTrue(guestState.discoverProfiles.any { it.gender == "MALE" })
 
         // Nikah Forever search supports initials, age range, and height bounds
         val ageRangeResults = groomState.copy(searchQuery = "24-27").filteredProfiles
         assertTrue(ageRangeResults.isNotEmpty())
-        assertTrue(ageRangeResults.all { it.age in 24..27 && it.gender == "female" })
+        assertTrue(ageRangeResults.all { it.age in 24..27 && it.gender == "FEMALE" })
 
         val initialResults = guestState.copy(searchQuery = "AS").filteredProfiles
         assertTrue(initialResults.any { it.initials.equals("AS", ignoreCase = true) })
@@ -438,5 +438,107 @@ class ExampleUnitTest {
             com.example.qabiltoo.ProfileCreatedBy.RELATIVE,
             com.example.qabiltoo.QabiltooSeedMembers.ALL_21_MEMBERS.first { it.id == "seed_f7" }.createdBy,
         )
+    }
+
+    @Test
+    fun indiaRegionStates_motherTongues_profileGender_andPasswordAttemptLimiter_workAccurately() {
+        val world = com.example.qabiltoo.WorldLocationData
+        // 28 Indian States + 8 Union Territories + Outside India (NRI / Gulf / Abroad) = 37
+        assertEquals(36, world.INDIA_STATES_AND_UTS.size)
+        assertEquals(37, world.REGION_STATE_OPTIONS.size)
+        assertTrue(world.REGION_STATE_OPTIONS.contains(world.OUTSIDE_INDIA_STATE))
+        assertTrue(world.isOutsideIndiaState(world.OUTSIDE_INDIA_STATE))
+        assertEquals("Delhi (NCT)", world.normalizeRegionState("Delhi", "India"))
+        assertEquals(world.OUTSIDE_INDIA_STATE, world.normalizeRegionState("Dubai", "United Arab Emirates"))
+
+        // 16 standardized Mother Tongue options
+        assertEquals(16, world.MOTHER_TONGUE_OPTIONS.size)
+        assertTrue(world.MOTHER_TONGUE_OPTIONS.containsAll(listOf("Urdu", "Hindi", "Telugu", "Tamil", "Malayalam", "English", "Other")))
+        assertEquals("Urdu", world.normalizeMotherTongue("Dakhni", "Hyderabad", "Telangana"))
+
+        // ProfileGender standardization & normalization
+        assertEquals(com.example.qabiltoo.ProfileGender.MALE, com.example.qabiltoo.ProfileGender.fromRaw("male"))
+        assertEquals(com.example.qabiltoo.ProfileGender.MALE, com.example.qabiltoo.ProfileGender.fromRaw("Groom"))
+        assertEquals(com.example.qabiltoo.ProfileGender.FEMALE, com.example.qabiltoo.ProfileGender.fromRaw("FEMALE"))
+        assertEquals(com.example.qabiltoo.ProfileGender.FEMALE, com.example.qabiltoo.ProfileGender.fromRaw("bride"))
+        assertEquals(null, com.example.qabiltoo.ProfileGender.fromRaw("unknown_invalid"))
+        assertEquals(com.example.qabiltoo.ProfileGender.FEMALE, com.example.qabiltoo.ProfileGender.MALE.opposite)
+
+        // All 21 seeded members have valid standardized genderEnum, region/state, and mother tongue
+        com.example.qabiltoo.QabiltooSeedMembers.ALL_21_MEMBERS.forEach { m ->
+            assertTrue("${m.id} genderEnum", m.genderEnum != null)
+            assertTrue("${m.id} state", m.state in world.REGION_STATE_OPTIONS)
+            assertTrue("${m.id} motherTongue", m.motherTongue in world.MOTHER_TONGUE_OPTIONS)
+        }
+
+        // Who Viewed Me strictly filters opposite gender and excludes blocked members
+        val maleViewer = com.example.qabiltoo.ProfileViewItem(
+            id = "v1",
+            viewerUid = "seed_m1",
+            viewerName = "Omar K.",
+            viewerCity = "Hyderabad",
+            viewerGender = "MALE",
+            viewerTier = VerificationTier.GREEN,
+            viewedAt = "Just now",
+        )
+        val femaleViewer = maleViewer.copy(
+            id = "v2",
+            viewerUid = "seed_f2",
+            viewerName = "Zoya K.",
+            viewerGender = "FEMALE",
+        )
+        val blockedMaleViewer = maleViewer.copy(
+            id = "v3",
+            viewerUid = "seed_m2",
+        )
+        val brideState = QabiltooUiState(
+            currentUserId = "uid_bride",
+            myProfile = com.example.qabiltoo.QabiltooSeedMembers.ALL_21_MEMBERS.first { it.id == "seed_f1" }.copy(id = "uid_bride"),
+            blockedProfileIds = setOf("seed_m2"),
+            profileViewers = listOf(maleViewer, femaleViewer, blockedMaleViewer),
+        )
+        assertEquals(listOf("v1"), brideState.visibleProfileViewers.map { it.id })
+
+        // Region/State & Mother Tongue filtering
+        val hyderabadState = QabiltooUiState(
+            currentUserId = "uid_me",
+            advancedFilters = com.example.qabiltoo.AdvancedFilterState(
+                state = "Telangana",
+                motherTongue = "Urdu",
+            ),
+        )
+        assertTrue(hyderabadState.filteredProfiles.isNotEmpty())
+        assertTrue(hyderabadState.filteredProfiles.all { it.state == "Telangana" && it.motherTongue == "Urdu" })
+
+        // 5-attempt password lockout limiter
+        var clockMs = 10_000L
+        val limiter = com.example.qabiltoo.data.PasswordAttemptLimiter(timeProvider = { clockMs })
+        val key = "parent@example.com"
+        repeat(4) { attempt ->
+            val res = limiter.recordFailure(key)
+            assertTrue(res.allowed)
+            assertEquals(4 - attempt, res.remainingAttempts)
+        }
+        val fifth = limiter.recordFailure(key)
+        assertFalse(fifth.allowed)
+        assertEquals(0, fifth.remainingAttempts)
+        assertFalse(limiter.canAttempt(key).allowed)
+        clockMs += com.example.qabiltoo.data.PasswordAttemptLimiter.LOCKOUT_DURATION_MS + 1_000L
+        assertTrue(limiter.canAttempt(key).allowed)
+
+        // AuthInputValidator checks
+        val v = com.example.qabiltoo.data.AuthInputValidator
+        assertTrue(v.validateIdentifier("parent@example.com").isValid)
+        assertTrue(v.validateIdentifier("+919849000011").isValid)
+        assertFalse(v.validateIdentifier("not-an-email").isValid)
+        assertFalse(v.validatePassword("short1").isValid)
+        assertFalse(v.validatePassword("onlyletters").isValid)
+        assertTrue(v.validatePassword("SecurePass123").isValid)
+        assertFalse(v.validateGenderSelection(null).isValid)
+        assertTrue(v.validateGenderSelection(com.example.qabiltoo.ProfileGender.FEMALE).isValid)
+        assertFalse(v.validateGuardianFields(com.example.qabiltoo.ProfileCreatedBy.PARENT, "", "Father").isValid)
+        assertTrue(v.validateGuardianFields(com.example.qabiltoo.ProfileCreatedBy.PARENT, "Tariq S.", "Father").isValid)
+        assertFalse(v.validateLocationAndMotherTongue(world.OUTSIDE_INDIA_STATE, "India", "Dubai", "Urdu").isValid)
+        assertTrue(v.validateLocationAndMotherTongue(world.OUTSIDE_INDIA_STATE, "United Arab Emirates", "Dubai", "Urdu").isValid)
     }
 }

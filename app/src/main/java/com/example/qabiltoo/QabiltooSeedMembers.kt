@@ -76,29 +76,43 @@ object QabiltooSeedMembers {
 
     val INDIA_STATES: List<StateCities> = listOf(
         StateCities("Andhra Pradesh", listOf("Visakhapatnam", "Vijayawada", "Guntur", "Tirupati", "Nellore")),
+        StateCities("Arunachal Pradesh", listOf("Itanagar", "Naharlagun", "Pasighat")),
         StateCities("Assam", listOf("Guwahati", "Silchar", "Dibrugarh", "Jorhat")),
         StateCities("Bihar", listOf("Patna", "Gaya", "Bhagalpur", "Darbhanga", "Muzaffarpur")),
         StateCities("Chhattisgarh", listOf("Raipur", "Bhilai", "Bilaspur", "Korba")),
-        StateCities("Delhi (NCT)", listOf("New Delhi", "Okhla", "Jamia Nagar", "Shaheen Bagh", "Dwarka", "Rohini")),
         StateCities("Goa", listOf("Panaji", "Margao", "Vasco da Gama")),
         StateCities("Gujarat", listOf("Ahmedabad", "Surat", "Vadodara", "Rajkot", "Bhavnagar", "Gandhinagar")),
         StateCities("Haryana", listOf("Gurugram", "Faridabad", "Panipat", "Ambala", "Hisar", "Karnal")),
         StateCities("Himachal Pradesh", listOf("Shimla", "Dharamshala", "Solan", "Mandi")),
-        StateCities("Jammu & Kashmir", listOf("Srinagar", "Jammu", "Anantnag", "Baramulla")),
         StateCities("Jharkhand", listOf("Ranchi", "Jamshedpur", "Dhanbad", "Bokaro")),
         StateCities("Karnataka", listOf("Bengaluru", "Mysuru", "Mangaluru", "Hubballi", "Belagavi")),
         StateCities("Kerala", listOf("Kochi", "Kozhikode", "Thiruvananthapuram", "Thrissur", "Malappuram", "Kannur")),
         StateCities("Madhya Pradesh", listOf("Bhopal", "Indore", "Jabalpur", "Gwalior", "Ujjain")),
         StateCities("Maharashtra", listOf("Mumbai", "Pune", "Nagpur", "Nashik", "Aurangabad", "Solapur", "Thane")),
+        StateCities("Manipur", listOf("Imphal", "Thoubal")),
+        StateCities("Meghalaya", listOf("Shillong", "Tura")),
+        StateCities("Mizoram", listOf("Aizawl", "Lunglei")),
+        StateCities("Nagaland", listOf("Kohima", "Dimapur")),
         StateCities("Odisha", listOf("Bhubaneswar", "Cuttack", "Rourkela", "Puri")),
         StateCities("Punjab", listOf("Ludhiana", "Amritsar", "Jalandhar", "Patiala", "Mohali")),
         StateCities("Rajasthan", listOf("Jaipur", "Jodhpur", "Udaipur", "Kota", "Ajmer", "Bharatpur")),
+        StateCities("Sikkim", listOf("Gangtok", "Namchi")),
         StateCities("Tamil Nadu", listOf("Chennai", "Coimbatore", "Madurai", "Tiruchirappalli", "Salem", "Erode")),
         StateCities("Telangana", listOf("Hyderabad", "Warangal", "Nizamabad", "Karimnagar")),
+        StateCities("Tripura", listOf("Agartala", "Udaipur")),
         StateCities("Uttar Pradesh", listOf("Lucknow", "Kanpur", "Agra", "Varanasi", "Prayagraj", "Meerut", "Aligarh", "Azamgarh")),
         StateCities("Uttarakhand", listOf("Dehradun", "Haridwar", "Roorkee", "Haldwani")),
         StateCities("West Bengal", listOf("Kolkata", "Howrah", "Siliguri", "Durgapur", "Asansol")),
-        StateCities("International (NRI)", listOf("Dubai", "London", "Toronto", "Riyadh", "Doha", "Singapore", "New York")),
+        // 8 Union Territories
+        StateCities("Andaman & Nicobar Islands", listOf("Sri Vijaya Puram (Port Blair)", "Diglipur")),
+        StateCities("Chandigarh", listOf("Chandigarh")),
+        StateCities("Dadra & Nagar Haveli and Daman & Diu", listOf("Daman", "Silvassa", "Diu")),
+        StateCities("Delhi (NCT)", listOf("New Delhi", "Okhla", "Jamia Nagar", "Shaheen Bagh", "Dwarka", "Rohini")),
+        StateCities("Jammu & Kashmir", listOf("Srinagar", "Jammu", "Anantnag", "Baramulla")),
+        StateCities("Ladakh", listOf("Leh", "Kargil")),
+        StateCities("Lakshadweep", listOf("Kavaratti", "Agatti")),
+        StateCities("Puducherry", listOf("Puducherry", "Karaikal")),
+        StateCities(WorldLocationData.OUTSIDE_INDIA_STATE, listOf("Dubai", "London", "Toronto", "Riyadh", "Doha", "Singapore", "New York")),
     )
 
     val STATE_NAMES: List<String> = INDIA_STATES.map { it.state }
@@ -199,7 +213,7 @@ object QabiltooSeedMembers {
             displayName = "Ayesha S.",
             initials = "AS",
             age = 26,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 3 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -241,7 +255,7 @@ object QabiltooSeedMembers {
             displayName = "Zoya K.",
             initials = "ZK",
             age = 24,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 5 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -283,7 +297,7 @@ object QabiltooSeedMembers {
             displayName = "Fatima R.",
             initials = "FR",
             age = 28,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 2 in",
             maritalStatus = "Never Married",
             onBehalfOf = "family",
@@ -326,7 +340,7 @@ object QabiltooSeedMembers {
             displayName = "Maryam A.",
             initials = "MA",
             age = 25,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 4 in",
             maritalStatus = "Never Married",
             onBehalfOf = "family",
@@ -369,7 +383,7 @@ object QabiltooSeedMembers {
             displayName = "Khadija F.",
             initials = "KF",
             age = 27,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 6 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -411,7 +425,7 @@ object QabiltooSeedMembers {
             displayName = "Sana M.",
             initials = "SM",
             age = 23,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 3 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -453,7 +467,7 @@ object QabiltooSeedMembers {
             displayName = "Rumana H.",
             initials = "RH",
             age = 29,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 2 in",
             maritalStatus = "Divorced",
             onBehalfOf = "family",
@@ -496,7 +510,7 @@ object QabiltooSeedMembers {
             displayName = "Hafsa S.",
             initials = "HS",
             age = 24,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 4 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -538,7 +552,7 @@ object QabiltooSeedMembers {
             displayName = "Amira R.",
             initials = "AR",
             age = 26,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 6 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -580,7 +594,7 @@ object QabiltooSeedMembers {
             displayName = "Lubna Q.",
             initials = "LQ",
             age = 31,
-            gender = "female",
+            gender = "FEMALE",
             height = "5 ft 5 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -624,7 +638,7 @@ object QabiltooSeedMembers {
             displayName = "Zaid A.",
             initials = "ZA",
             age = 28,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 9 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -664,7 +678,7 @@ object QabiltooSeedMembers {
             displayName = "Imran S.",
             initials = "IS",
             age = 30,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 8 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -704,7 +718,7 @@ object QabiltooSeedMembers {
             displayName = "Arman H.",
             initials = "AH",
             age = 27,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 10 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -744,7 +758,7 @@ object QabiltooSeedMembers {
             displayName = "Yusuf P.",
             initials = "YP",
             age = 26,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 7 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -784,7 +798,7 @@ object QabiltooSeedMembers {
             displayName = "Bilal M.",
             initials = "BM",
             age = 32,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 8 in",
             maritalStatus = "Never Married",
             onBehalfOf = "family",
@@ -825,7 +839,7 @@ object QabiltooSeedMembers {
             displayName = "Omar F.",
             initials = "OF",
             age = 29,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 9 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -865,7 +879,7 @@ object QabiltooSeedMembers {
             displayName = "Hamza A.",
             initials = "HA",
             age = 25,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 6 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -905,7 +919,7 @@ object QabiltooSeedMembers {
             displayName = "Tariq M.",
             initials = "TM",
             age = 31,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 11 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -945,7 +959,7 @@ object QabiltooSeedMembers {
             displayName = "Nabeel A.",
             initials = "NA",
             age = 33,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 9 in",
             maritalStatus = "Widowed",
             onBehalfOf = "self",
@@ -985,7 +999,7 @@ object QabiltooSeedMembers {
             displayName = "Sameer K.",
             initials = "SK",
             age = 27,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 8 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -1027,7 +1041,7 @@ object QabiltooSeedMembers {
             displayName = "Owais K.",
             initials = "OK",
             age = 34,
-            gender = "male",
+            gender = "MALE",
             height = "5 ft 9 in",
             maritalStatus = "Never Married",
             onBehalfOf = "self",
@@ -1074,21 +1088,20 @@ object QabiltooSeedMembers {
             member.country.equals("Saudi Arabia", ignoreCase = true) -> "Saudi"
             else -> "Indian"
         }
+        val normalizedState = WorldLocationData.normalizeRegionState(member.state, member.country)
         val motherTongue = when {
+            member.id == "seed_f3" -> "Urdu"
+            member.id == "seed_m3" -> "Telugu"
+            member.id == "seed_m4" -> "Gujarati"
+            member.id == "seed_m9" -> "Kannada"
             member.city.equals("Kolkata", ignoreCase = true) -> "Bengali"
-            member.city.equals("Ahmedabad", ignoreCase = true) || surname.equals("Patel", ignoreCase = true) -> "Gujarati"
+            member.city.equals("Ahmedabad", ignoreCase = true) || member.id == "seed_f10" -> "Gujarati"
             member.city.equals("Chennai", ignoreCase = true) || member.id == "seed_f9" -> "Tamil"
-            member.city.equals("Hyderabad", ignoreCase = true) -> "Dakhni"
-            member.country.equals("United Kingdom", ignoreCase = true) -> "English"
+            member.city.equals("Pune", ignoreCase = true) && member.id == "seed_m7" -> "Marathi"
+            member.city.equals("Bengaluru", ignoreCase = true) && member.id == "seed_f5" -> "Urdu"
+            member.city.equals("Hyderabad", ignoreCase = true) -> "Urdu"
+            member.city.equals("New Delhi", ignoreCase = true) && member.id == "seed_m10" -> "Hindi"
             else -> "Urdu"
-        }
-        val ethnicity = when {
-            member.country.equals("United Kingdom", ignoreCase = true) -> "British Asian"
-            member.country.equals("United Arab Emirates", ignoreCase = true) -> "South Asian / NRI"
-            member.city.equals("Kolkata", ignoreCase = true) -> "Bengali"
-            member.city.equals("Ahmedabad", ignoreCase = true) -> "Gujarati"
-            member.city in listOf("Hyderabad", "Bengaluru", "Chennai") -> "South Indian / Deccani"
-            else -> "North Indian / South Asian"
         }
         val caste = when (surname) {
             in WorldLocationData.CASTE_OPTIONS -> surname
@@ -1096,11 +1109,18 @@ object QabiltooSeedMembers {
             "Faruqi" -> "Farooqui"
             else -> "Sheikh"
         }
+        val publicDemoIds = setOf(
+            "seed_f1", "seed_f3", "seed_f5", "seed_f7", "seed_f9",
+            "seed_m1", "seed_m3", "seed_m5", "seed_m7", "seed_m9",
+        )
+        val demoPhotoPrivacy = if (member.id in publicDemoIds) "all_verified" else "private"
         return member.copy(
+            state = normalizedState,
             nationality = nationality,
             motherTongue = motherTongue,
-            ethnicity = ethnicity,
             caste = caste,
+            photoPrivacy = demoPhotoPrivacy,
+            idStatus = "APPROVED",
         )
     }
 

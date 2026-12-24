@@ -23,9 +23,11 @@ function validProfilePayload(uid, overrides = {}) {
     displayName: "Omar F.",
     initials: "OF",
     age: 29,
-    gender: "male",
+    gender: "MALE",
     city: "Bengaluru",
+    state: "Karnataka",
     country: "India",
+    motherTongue: "Urdu",
     profession: "Climate Data Scientist",
     education: "M.Tech, IISc",
     sectAndPractice: "Sunni • Practicing",
@@ -401,12 +403,12 @@ test("Unlimited Leads: member logs own visit/interest/purchase; cannot list all 
 test("Server Opposite-Gender Enforcement: Groom can only query Brides; Bride can only query Grooms; unfiltered list denied", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await db.collection("profiles").doc(OMAR_UID).set(validProfilePayload(OMAR_UID, { gender: "male" }));
+    await db.collection("profiles").doc(OMAR_UID).set(validProfilePayload(OMAR_UID, { gender: "MALE" }));
     await db.collection("profiles").doc(AYESHA_UID).set(
-      validProfilePayload(AYESHA_UID, { displayName: "Ayesha S.", initials: "AS", gender: "female" })
+      validProfilePayload(AYESHA_UID, { displayName: "Ayesha S.", initials: "AS", gender: "FEMALE" })
     );
     await db.collection("profiles").doc(INTRUDER_UID).set(
-      validProfilePayload(INTRUDER_UID, { displayName: "Tariq N.", initials: "TN", gender: "male" })
+      validProfilePayload(INTRUDER_UID, { displayName: "Tariq N.", initials: "TN", gender: "MALE" })
     );
   });
 
@@ -415,11 +417,11 @@ test("Server Opposite-Gender Enforcement: Groom can only query Brides; Bride can
 
   // Groom querying Brides succeeds
   await assertSucceeds(
-    omarDb.collection("profiles").where("active", "==", true).where("gender", "==", "female").get()
+    omarDb.collection("profiles").where("active", "==", true).where("gender", "==", "FEMALE").get()
   );
   // Groom tampering query params to list Grooms or unfiltered profiles is denied server-side
   await assertFails(
-    omarDb.collection("profiles").where("active", "==", true).where("gender", "==", "male").get()
+    omarDb.collection("profiles").where("active", "==", true).where("gender", "==", "MALE").get()
   );
   await assertFails(
     omarDb.collection("profiles").where("active", "==", true).get()
@@ -428,10 +430,10 @@ test("Server Opposite-Gender Enforcement: Groom can only query Brides; Bride can
 
   // Bride querying Grooms succeeds, querying Brides fails
   await assertSucceeds(
-    ayeshaDb.collection("profiles").where("active", "==", true).where("gender", "==", "male").get()
+    ayeshaDb.collection("profiles").where("active", "==", true).where("gender", "==", "MALE").get()
   );
   await assertFails(
-    ayeshaDb.collection("profiles").where("active", "==", true).where("gender", "==", "female").get()
+    ayeshaDb.collection("profiles").where("active", "==", true).where("gender", "==", "FEMALE").get()
   );
 });
 
@@ -479,6 +481,126 @@ test("Blocked Profiles & Password Security Hash: owner-only enforcement and plai
   await assertFails(
     intruderDb.collection("users").doc(OMAR_UID).collection("private").doc("security").get()
   );
+});
+
+test("Profile Views & Deprecated Ethnicity Removal: enforces opposite-gender viewer reads and rejects ethnicity/invalid gender", async () => {
+  const now = new Date(Date.now() - 2000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("admins").doc(ADMIN_UID).set({ role: "admin" });
+    await db.collection("profiles").doc(OMAR_UID).set(validProfilePayload(OMAR_UID, { gender: "MALE" }));
+    await db.collection("profiles").doc(AYESHA_UID).set(
+      validProfilePayload(AYESHA_UID, { displayName: "Ayesha S.", initials: "AS", gender: "FEMALE" })
+    );
+    await db.collection("profiles").doc(INTRUDER_UID).set(
+      validProfilePayload(INTRUDER_UID, { displayName: "Tariq N.", initials: "TN", gender: "MALE" })
+    );
+    await db.collection("profileViews").doc(`${INTRUDER_UID}_${AYESHA_UID}`).set({
+      viewerUid: INTRUDER_UID,
+      viewedUid: AYESHA_UID,
+      viewerName: "Tariq N.",
+      viewerCity: "Bengaluru",
+      viewerGender: "MALE",
+      viewerTier: "BLUE",
+      viewedAt: now,
+    });
+    await db.collection("profileViews").doc(`${INTRUDER_UID}_${OMAR_UID}`).set({
+      viewerUid: INTRUDER_UID,
+      viewedUid: OMAR_UID,
+      viewerName: "Tariq N.",
+      viewerCity: "Bengaluru",
+      viewerGender: "MALE",
+      viewerTier: "BLUE",
+      viewedAt: now,
+    });
+  });
+
+  const omarDb = testEnv.authenticatedContext(OMAR_UID).firestore();
+  const ayeshaDb = testEnv.authenticatedContext(AYESHA_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+
+  // Reject deprecated ethnicity field and invalid gender enum
+  await assertFails(
+    omarDb.collection("profiles").doc("new_eth_uid").set(validProfilePayload("new_eth_uid", { ethnicity: "South Asian" }))
+  );
+  await assertFails(
+    omarDb.collection("profiles").doc(OMAR_UID).update({
+      ethnicity: "North Indian",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    omarDb.collection("profiles").doc(OMAR_UID).update({
+      gender: "OTHER",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Admin can backfill state, motherTongue, and standardized gender
+  await assertSucceeds(
+    adminDb.collection("profiles").doc(AYESHA_UID).update({
+      gender: "FEMALE",
+      state: "Telangana",
+      motherTongue: "Urdu",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Omar records valid MALE view on Ayesha
+  await assertSucceeds(
+    omarDb.collection("profileViews").doc(`${OMAR_UID}_${AYESHA_UID}`).set({
+      viewerUid: OMAR_UID,
+      viewedUid: AYESHA_UID,
+      viewerName: "Omar F.",
+      viewerCity: "Bengaluru",
+      viewerGender: "MALE",
+      viewerTier: "BLUE",
+      viewedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject spoofed viewerGender or self-view
+  await assertFails(
+    omarDb.collection("profileViews").doc(`${OMAR_UID}_spoof`).set({
+      viewerUid: OMAR_UID,
+      viewedUid: AYESHA_UID,
+      viewerName: "Omar F.",
+      viewerCity: "Bengaluru",
+      viewerGender: "FEMALE",
+      viewerTier: "BLUE",
+      viewedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    omarDb.collection("profileViews").doc(`${OMAR_UID}_${OMAR_UID}`).set({
+      viewerUid: OMAR_UID,
+      viewedUid: OMAR_UID,
+      viewerName: "Omar F.",
+      viewerCity: "Bengaluru",
+      viewerGender: "MALE",
+      viewerTier: "BLUE",
+      viewedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Ayesha reads MALE viewers successfully; Omar cannot read MALE viewers on himself
+  await assertSucceeds(
+    ayeshaDb.collection("profileViews")
+      .where("viewedUid", "==", AYESHA_UID)
+      .where("viewerGender", "==", "MALE")
+      .get()
+  );
+  await assertFails(
+    omarDb.collection("profileViews")
+      .where("viewedUid", "==", OMAR_UID)
+      .where("viewerGender", "==", "MALE")
+      .get()
+  );
+  await assertFails(
+    omarDb.collection("profileViews").doc(`${INTRUDER_UID}_${OMAR_UID}`).get()
+  );
+  await assertFails(omarDb.collection("profileViews").get());
+  await assertSucceeds(adminDb.collection("profileViews").get());
 });
 
 

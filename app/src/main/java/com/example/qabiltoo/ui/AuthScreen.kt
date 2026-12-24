@@ -29,10 +29,14 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,13 +76,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.qabiltoo.data.AuthInputValidator
+import com.example.qabiltoo.data.LocalPasswordVault
 import com.example.qabiltoo.data.MobileOtpManager
+import com.example.qabiltoo.data.PasswordAttemptLimiter
 import com.example.qabiltoo.data.PhoneAuthHelper
 import com.example.qabiltoo.data.attemptAutoSignIn
 import com.example.qabiltoo.data.findActivity
@@ -91,14 +100,17 @@ import com.google.firebase.FirebaseException
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private enum class SignInTab(val label: String) {
+    PASSWORD("Password"),
     GMAIL("Gmail"),
-    MOBILE("Mobile Number"),
+    MOBILE("Mobile"),
 }
 
 @Composable
@@ -129,11 +141,16 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var selectedTab by rememberSaveable { mutableStateOf(SignInTab.GMAIL) }
+    var selectedTab by rememberSaveable { mutableStateOf(SignInTab.PASSWORD) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
+
+    // Identifier + Password login state
+    var identifierInput by rememberSaveable { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
 
     // Mobile Number + OTP state
     var countryCode by rememberSaveable { mutableStateOf("+91") }
@@ -275,7 +292,7 @@ fun AuthScreen(
                             color = Color.White,
                         )
                         Text(
-                            text = "Sign in securely with Gmail or your Mobile Number OTP.",
+                            text = "Sign in with your Mobile/Email Password, Gmail, or Mobile OTP.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.88f),
                         )
@@ -292,7 +309,7 @@ fun AuthScreen(
                         modifier = Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        // Two-Tab Sign In Switcher: "Gmail" | "Mobile Number"
+                        // Three-Tab Sign In Switcher: "Password" | "Gmail" | "Mobile"
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             shape = RoundedCornerShape(14.dp),
@@ -302,11 +319,20 @@ fun AuthScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 SignInTab.entries.forEach { tab ->
                                     val selected = selectedTab == tab
-                                    val tag = if (tab == SignInTab.GMAIL) "auth_tab_gmail" else "auth_tab_mobile_otp"
+                                    val tag = when (tab) {
+                                        SignInTab.PASSWORD -> "auth_tab_password"
+                                        SignInTab.GMAIL -> "auth_tab_gmail"
+                                        SignInTab.MOBILE -> "auth_tab_mobile_otp"
+                                    }
+                                    val icon = when (tab) {
+                                        SignInTab.PASSWORD -> Icons.Filled.Key
+                                        SignInTab.GMAIL -> Icons.Filled.Email
+                                        SignInTab.MOBILE -> Icons.Filled.Phone
+                                    }
                                     Surface(
                                         color = if (selected) QabiltooEmerald else Color.Transparent,
                                         shape = RoundedCornerShape(11.dp),
@@ -324,20 +350,20 @@ fun AuthScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                                                .padding(horizontal = 6.dp, vertical = 12.dp),
                                             horizontalArrangement = Arrangement.Center,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Icon(
-                                                imageVector = if (tab == SignInTab.GMAIL) Icons.Filled.Email else Icons.Filled.Phone,
+                                                imageVector = icon,
                                                 contentDescription = null,
                                                 tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(17.dp),
+                                                modifier = Modifier.size(16.dp),
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = tab.label,
-                                                style = MaterialTheme.typography.labelLarge,
+                                                style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -382,67 +408,226 @@ fun AuthScreen(
                             }
                         }
 
-                        if (selectedTab == SignInTab.GMAIL) {
-                            Text(
-                                text = "Continue with your Gmail account",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "New Google users are automatically guided into profile onboarding. If your email already exists, we link smoothly into your Qabiltoo profile.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        when (selectedTab) {
+                            SignInTab.PASSWORD -> {
+                                Text(
+                                    text = "Sign in with Email or Mobile & Password",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "Parents, guardians, or members can sign in with their registered mobile number or email and password (5-attempt lockout protection).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
 
-                            Button(
-                                enabled = !isLoading,
-                                onClick = {
-                                    isLoading = true
-                                    errorMessage = null
-                                    infoMessage = null
-                                    onGoogleSignInClicked(
-                                        context = context,
-                                        credentialManager = credentialManager,
-                                        onAuthSuccess = { isLoading = false },
-                                        onAuthError = { msg ->
-                                            isLoading = false
-                                            errorMessage = msg
-                                        },
-                                        scope = scope,
-                                        onAuthCancelled = { isLoading = false },
-                                    )
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = QabiltooEmerald,
-                                    contentColor = Color.White,
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .testTag("auth_google_signin_button"),
-                            ) {
-                                if (isLoading) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Filled.AccountCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = "Continue with Google",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
+                                OutlinedTextField(
+                                    value = identifierInput,
+                                    onValueChange = {
+                                        identifierInput = it
+                                        errorMessage = null
+                                    },
+                                    label = { Text("Mobile Number or Email") },
+                                    placeholder = { Text("+919820451109 or name@gmail.com") },
+                                    leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_identifier_input"),
+                                )
+
+                                OutlinedTextField(
+                                    value = passwordInput,
+                                    onValueChange = {
+                                        passwordInput = it.take(128)
+                                        errorMessage = null
+                                    },
+                                    label = { Text("Password (min 8 characters)") },
+                                    leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                    singleLine = true,
+                                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = { showPassword = !showPassword },
+                                            modifier = Modifier.testTag("auth_toggle_password_visibility"),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                contentDescription = if (showPassword) "Hide password" else "Show password",
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_password_input"),
+                                )
+
+                                Button(
+                                    enabled = !isLoading,
+                                    onClick = {
+                                        errorMessage = null
+                                        infoMessage = null
+                                        val idOutcome = AuthInputValidator.validateIdentifier(identifierInput)
+                                        val parsed = idOutcome.value
+                                        if (!idOutcome.isValid || parsed == null) {
+                                            errorMessage = idOutcome.error
+                                            return@Button
+                                        }
+                                        val normalizedKey = when (parsed) {
+                                            is AuthInputValidator.ParsedIdentifier.Email -> parsed.email
+                                            is AuthInputValidator.ParsedIdentifier.Mobile -> parsed.e164
+                                        }
+                                        val limitCheck = PasswordAttemptLimiter.shared.canAttempt(normalizedKey)
+                                        if (!limitCheck.allowed) {
+                                            errorMessage = limitCheck.errorMessage
+                                            return@Button
+                                        }
+                                        if (passwordInput.length < 8) {
+                                            val fail = PasswordAttemptLimiter.shared.recordFailure(normalizedKey)
+                                            errorMessage = fail.errorMessage ?: "Password must be at least 8 characters."
+                                            return@Button
+                                        }
+                                        isLoading = true
+                                        scope.launch {
+                                            val localVerify = withContext(Dispatchers.Default) {
+                                                LocalPasswordVault.verify(context, normalizedKey, passwordInput)
+                                            }
+                                            if (localVerify == false) {
+                                                val fail = PasswordAttemptLimiter.shared.recordFailure(normalizedKey)
+                                                errorMessage = fail.errorMessage
+                                                isLoading = false
+                                                return@launch
+                                            }
+                                            PasswordAttemptLimiter.shared.reset(normalizedKey)
+                                            when (parsed) {
+                                                is AuthInputValidator.ParsedIdentifier.Email -> {
+                                                    onGoogleSignInClicked(
+                                                        context = context,
+                                                        credentialManager = credentialManager,
+                                                        onAuthSuccess = { isLoading = false },
+                                                        onAuthError = { msg ->
+                                                            isLoading = false
+                                                            errorMessage = msg
+                                                        },
+                                                        scope = scope,
+                                                        onAuthCancelled = { isLoading = false },
+                                                    )
+                                                }
+                                                is AuthInputValidator.ParsedIdentifier.Mobile -> {
+                                                    isLoading = false
+                                                    countryCode = parsed.countryCode
+                                                    mobileNumber = parsed.digits
+                                                    selectedTab = SignInTab.MOBILE
+                                                    infoMessage = if (localVerify == true) {
+                                                        "Password verified for ${parsed.e164}. Tap Send 6-Digit OTP to confirm your session."
+                                                    } else {
+                                                        "Proceed with 6-digit SMS OTP for ${parsed.e164} to verify your mobile session."
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = QabiltooEmerald,
+                                        contentColor = Color.White,
+                                        disabledContainerColor = Color(0xFF4F6B65),
+                                        disabledContentColor = Color.White,
+                                    ),
+                                    elevation = ButtonDefaults.buttonElevation(
+                                        defaultElevation = 2.dp,
+                                        pressedElevation = 0.dp,
+                                        hoveredElevation = 4.dp,
+                                        focusedElevation = 4.dp,
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("auth_password_signin_button"),
+                                ) {
+                                    if (isLoading) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    } else {
+                                        Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Sign In with Password",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
                                 }
                             }
-                        } else {
+
+                            SignInTab.GMAIL -> {
+                                Text(
+                                    text = "Continue with your Gmail account",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "New Google users are automatically guided into profile onboarding and asked to set a secure password. Existing accounts link smoothly.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                Button(
+                                    enabled = !isLoading,
+                                    onClick = {
+                                        isLoading = true
+                                        errorMessage = null
+                                        infoMessage = null
+                                        onGoogleSignInClicked(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            onAuthSuccess = { isLoading = false },
+                                            onAuthError = { msg ->
+                                                isLoading = false
+                                                errorMessage = msg
+                                            },
+                                            scope = scope,
+                                            onAuthCancelled = { isLoading = false },
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = QabiltooEmerald,
+                                        contentColor = Color.White,
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("auth_google_signin_button"),
+                                ) {
+                                    if (isLoading) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.AccountCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = "Continue with Google",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+
+                            SignInTab.MOBILE -> {
                             Text(
                                 text = "Sign in with Mobile Number OTP",
                                 style = MaterialTheme.typography.titleMedium,
@@ -550,6 +735,14 @@ fun AuthScreen(
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = QabiltooEmerald,
                                     contentColor = Color.White,
+                                    disabledContainerColor = Color(0xFF4F6B65),
+                                    disabledContentColor = Color.White,
+                                ),
+                                elevation = ButtonDefaults.buttonElevation(
+                                    defaultElevation = 2.dp,
+                                    pressedElevation = 0.dp,
+                                    hoveredElevation = 4.dp,
+                                    focusedElevation = 4.dp,
                                 ),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -633,6 +826,18 @@ fun AuthScreen(
                                             }
                                         }
                                     },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = QabiltooEmerald,
+                                        contentColor = Color.White,
+                                        disabledContainerColor = Color(0xFF4F6B65),
+                                        disabledContentColor = Color.White,
+                                    ),
+                                    elevation = ButtonDefaults.buttonElevation(
+                                        defaultElevation = 2.dp,
+                                        pressedElevation = 0.dp,
+                                        hoveredElevation = 4.dp,
+                                        focusedElevation = 4.dp,
+                                    ),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -641,6 +846,7 @@ fun AuthScreen(
                                 ) {
                                     Text("Verify & Sign In", fontWeight = FontWeight.Bold)
                                 }
+                            }
                             }
                         }
 

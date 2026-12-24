@@ -3,11 +3,15 @@ package com.example.qabiltoo.data
 import android.content.Context
 import com.example.R
 import com.example.qabiltoo.LeadFollowUpStatus
+import com.example.qabiltoo.MemberProfile
 import com.example.qabiltoo.MembershipPlan
+import com.example.qabiltoo.ProfileGender
+import com.example.qabiltoo.ProfileViewItem
 import com.example.qabiltoo.ReportStatus
 import com.example.qabiltoo.UnlimitedLeadStage
 import com.example.qabiltoo.VerificationQueueItem
 import com.example.qabiltoo.VerificationTier
+import com.example.qabiltoo.WorldLocationData
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -22,6 +26,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -50,12 +55,12 @@ class QabiltooFirestoreRepository(
         isAdmin: Boolean = false,
     ): Flow<List<ProfileDoc>> {
         val baseQuery = db.collection("profiles").whereEqualTo("active", true)
-        val targetedQuery = if (!isAdmin && myGender.equals("male", ignoreCase = true)) {
-            baseQuery.whereEqualTo("gender", "female")
-        } else if (!isAdmin && myGender.equals("female", ignoreCase = true)) {
-            baseQuery.whereEqualTo("gender", "male")
-        } else {
-            baseQuery
+        val parsedGender = ProfileGender.fromRaw(myGender)
+        val targetedQuery = when {
+            isAdmin -> baseQuery
+            parsedGender != null -> baseQuery.whereEqualTo("gender", parsedGender.opposite.name)
+            myGender != null -> return flowOf(emptyList())
+            else -> baseQuery
         }
         return targetedQuery
             .snapshots()
@@ -66,6 +71,72 @@ class QabiltooFirestoreRepository(
                 ).sortedByDescending { it.trustScore }
             }
             .flowOn(Dispatchers.Default)
+    }
+
+    fun observeMySecurityHash(userId: String): Flow<String?> =
+        db.collection("users")
+            .document(userId)
+            .collection("private")
+            .document("security")
+            .snapshots()
+            .map { snap -> snap.getString("hash")?.takeIf { it.isNotBlank() } }
+            .flowOn(Dispatchers.Default)
+
+    fun observeMyProfileViewers(
+        userId: String,
+        myGender: String? = null,
+        isAdmin: Boolean = false,
+    ): Flow<List<ProfileViewItem>> {
+        val parsedMyGender = ProfileGender.fromRaw(myGender)
+        if (!isAdmin && parsedMyGender == null) {
+            return flowOf(emptyList())
+        }
+        val baseQuery = db.collection("profileViews").whereEqualTo("viewedUid", userId)
+        val query = if (!isAdmin && parsedMyGender != null) {
+            baseQuery.whereEqualTo("viewerGender", parsedMyGender.opposite.name)
+        } else {
+            baseQuery
+        }
+        return query
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    ProfileViewDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                )
+                    .sortedByDescending { it.viewedAt ?: Timestamp.now() }
+                    .map { it.toProfileViewItem() }
+            }
+            .flowOn(Dispatchers.Default)
+    }
+
+    suspend fun recordProfileView(
+        viewer: MemberProfile,
+        targetUid: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val uid = requireUserId()
+            val viewerGender = viewer.genderEnum
+                ?: return@withContext Result.failure(IllegalStateException("Complete your gender before browsing profiles."))
+            if (targetUid.isBlank() || targetUid == uid) return@withContext Result.success(Unit)
+            val viewDocId = "${uid}_$targetUid".take(120)
+            db.collection("profileViews").document(viewDocId).set(
+                mapOf(
+                    "viewerUid" to uid,
+                    "viewedUid" to targetUid,
+                    "viewerName" to viewer.displayName.trim().take(60).ifBlank { "Member" },
+                    "viewerCity" to viewer.city.trim().take(60).ifBlank { "India" },
+                    "viewerGender" to viewerGender.name,
+                    "viewerTier" to viewer.tier.name,
+                    "viewedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     fun observeBlockedProfileIds(userId: String): Flow<Set<String>> =
@@ -239,7 +310,7 @@ class QabiltooFirestoreRepository(
         fullName: String = displayName,
         email: String,
         age: Int,
-        gender: String = "female",
+        gender: String = "",
         height: String = "5 ft 6 in",
         maritalStatus: String = "Never Married",
         onBehalfOf: String = "self",
@@ -281,17 +352,22 @@ class QabiltooFirestoreRepository(
         includeWaliFromStart: Boolean = true,
         nationality: String = "Indian",
         motherTongue: String = "Urdu",
-        ethnicity: String = "",
         caste: String = "",
+        idStatus: String = "NOT_SUBMITTED",
+        idDeferred: Boolean = false,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val uid = requireUserId()
+        val safeGender = ProfileGender.fromRaw(gender)?.name
+            ?: throw IllegalArgumentException("Please select Bride (Female) or Groom (Male).")
         val cleanFull = fullName.trim().take(80).let { if (it.length < 2) "Qabiltoo Member" else it }
         val cleanName = displayName.trim().take(60).let {
             if (it.length < 2) com.example.qabiltoo.QabiltooSeedMembers.maskDisplayName(cleanFull) else it
         }
         val cleanCity = city.trim().take(60).let { if (it.length < 2) "Hyderabad" else it }
         val cleanCountry = country.trim().take(60).let { if (it.length < 2) "India" else it }
+        val normalizedState = WorldLocationData.normalizeRegionState(state, cleanCountry).take(60)
+        val normalizedMotherTongue = WorldLocationData.normalizeMotherTongue(motherTongue, cleanCity, normalizedState).take(60)
         val cleanProfession = profession.trim().take(80).let { if (it.length < 2) "Professional" else it }
         val cleanEducation = education.trim().take(100).let { if (it.length < 2) "Graduate" else it }
         val cleanWaliRel = waliRelation.trim().take(40).let { if (it.length < 2) "Father" else it }
@@ -302,7 +378,6 @@ class QabiltooFirestoreRepository(
         val cleanFamily = familySummary.trim().take(400).ifBlank {
             buildDefaultFamilySummary(fatherName, fatherOccupation, fatherOccupationOther, brothersCount, sistersCount)
         }
-        val safeGender = if (gender == "male") "male" else "female"
         val safeSect = sect.trim().take(40).ifBlank { "Sunni" }
         val safeRel = religiousLevel.trim().take(40).ifBlank { "Practicing" }
         val safePhotoPrivacy = photoPrivacy.takeIf { it in listOf("mutual_or_approved", "all_verified", "private") }
@@ -325,7 +400,7 @@ class QabiltooFirestoreRepository(
             "onBehalfOf" to resolvedCreatedBy.onBehalfOfValue,
             "createdBy" to resolvedCreatedBy.name,
             "city" to cleanCity,
-            "state" to state.trim().take(60),
+            "state" to normalizedState,
             "country" to cleanCountry,
             "profession" to cleanProfession,
             "education" to cleanEducation,
@@ -337,7 +412,7 @@ class QabiltooFirestoreRepository(
             "sectAndPractice" to sectAndPractice.trim().take(80).let { if (it.length < 2) "$safeSect • $safeRel" else it },
             "prayerHabit" to safePrayerHabit,
             "quranLevel" to quranLevel.trim().take(80).ifBlank { "Reads regularly" },
-            "hijabBeard" to if (safeGender == "female") hijabBeard.trim().take(40) else "",
+            "hijabBeard" to if (safeGender == ProfileGender.FEMALE.name) hijabBeard.trim().take(40) else "",
             "nikahTimeline" to nikahTimeline.trim().take(60).let { if (it.length < 2) "Within 6–12 months" else it },
             "openToRelocate" to openToRelocate,
             "waliRelation" to cleanWaliRel,
@@ -358,10 +433,11 @@ class QabiltooFirestoreRepository(
             "membershipTier" to "Free",
             "contactVisibility" to contactVisibility.ifBlank { "after_accept" },
             "nationality" to nationality.trim().take(60),
-            "motherTongue" to motherTongue.trim().take(60),
-            "ethnicity" to ethnicity.trim().take(80),
+            "motherTongue" to normalizedMotherTongue,
             "caste" to caste.trim().take(60),
             "role" to "member",
+            "idStatus" to idStatus.ifBlank { "NOT_SUBMITTED" },
+            "idDeferred" to idDeferred,
             "active" to true,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
@@ -441,17 +517,18 @@ class QabiltooFirestoreRepository(
         contactVisibility: String = "after_accept",
         nationality: String? = null,
         motherTongue: String? = null,
-        ethnicity: String? = null,
         caste: String? = null,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val uid = requireUserId()
+        val safeGender = ProfileGender.fromRaw(gender)?.name
+            ?: throw IllegalArgumentException("Please select Bride (Female) or Groom (Male).")
         val cleanFull = fullName.trim().take(80).ifBlank { displayName.trim().take(60) }
         val cleanName = displayName.trim().take(60)
         require(cleanName.length >= 2) { "Display name must be at least 2 characters." }
-        val safeGender = if (gender == "male") "male" else "female"
         val cleanCity = city.trim().take(60).let { if (it.length < 2) "Hyderabad" else it }
         val cleanCountry = country.trim().take(60).let { if (it.length < 2) "India" else it }
+        val normalizedState = WorldLocationData.normalizeRegionState(state, cleanCountry).take(60)
         val cleanProf = profession.trim().take(80).let { if (it.length < 2) "Professional" else it }
         val cleanEdu = education.trim().take(100).let { if (it.length < 2) "Graduate" else it }
         val cleanSectAndPractice = sectAndPractice.trim().take(80).let { if (it.length < 2) "$sect • $religiousLevel" else it }
@@ -477,7 +554,7 @@ class QabiltooFirestoreRepository(
             "onBehalfOf" to resolvedCreatedBy.onBehalfOfValue,
             "createdBy" to resolvedCreatedBy.name,
             "city" to cleanCity,
-            "state" to state.trim().take(60),
+            "state" to normalizedState,
             "country" to cleanCountry,
             "profession" to cleanProf,
             "education" to cleanEdu,
@@ -489,7 +566,7 @@ class QabiltooFirestoreRepository(
             "sectAndPractice" to cleanSectAndPractice,
             "prayerHabit" to cleanPrayer,
             "quranLevel" to quranLevel.trim().take(80).ifBlank { "Reads regularly" },
-            "hijabBeard" to if (safeGender == "female") hijabBeard.trim().take(40) else "",
+            "hijabBeard" to if (safeGender == ProfileGender.FEMALE.name) hijabBeard.trim().take(40) else "",
             "nikahTimeline" to cleanTimeline,
             "openToRelocate" to openToRelocate,
             "waliRelation" to cleanWaliRel,
@@ -512,8 +589,9 @@ class QabiltooFirestoreRepository(
             updates["photoPrivacy"] = photoPrivacy
         }
         if (nationality != null) updates["nationality"] = nationality.trim().take(60)
-        if (motherTongue != null) updates["motherTongue"] = motherTongue.trim().take(60)
-        if (ethnicity != null) updates["ethnicity"] = ethnicity.trim().take(80)
+        if (motherTongue != null) {
+            updates["motherTongue"] = WorldLocationData.normalizeMotherTongue(motherTongue, cleanCity, normalizedState).take(60)
+        }
         if (caste != null) updates["caste"] = caste.trim().take(60)
 
         db.collection("profiles").document(uid).update(updates).await()
@@ -770,22 +848,25 @@ class QabiltooFirestoreRepository(
 
     suspend fun sendPhotoRequest(
         requesterName: String,
+        requesterGender: String,
         targetUid: String,
         targetName: String,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val uid = requireUserId()
             require(targetUid.isNotBlank() && targetUid != uid) { "Cannot request your own photos." }
-            val payload = mapOf(
-                "requesterUid" to uid,
-                "requesterName" to requesterName.trim().take(60).ifBlank { "Member" },
-                "targetUid" to targetUid,
-                "targetName" to targetName.trim().take(60).ifBlank { "Member" },
-                "participantUids" to listOf(uid, targetUid),
-                "status" to "PENDING",
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
+            val normalizedGender = ProfileGender.fromRaw(requesterGender)?.name.orEmpty()
+            val payload = buildMap<String, Any> {
+                put("requesterUid", uid)
+                put("requesterName", requesterName.trim().take(60).ifBlank { "Member" })
+                if (normalizedGender.isNotBlank()) put("requesterGender", normalizedGender)
+                put("targetUid", targetUid)
+                put("targetName", targetName.trim().take(60).ifBlank { "Member" })
+                put("participantUids", listOf(uid, targetUid))
+                put("status", "PENDING")
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             db.collection("photoRequests").document().set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -802,6 +883,24 @@ class QabiltooFirestoreRepository(
             db.collection("photoRequests").document(requestId).update(
                 mapOf(
                     "status" to if (accept) "ACCEPTED" else "DECLINED",
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "photoRequests/$requestId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokePhotoAccess(requestId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            requireUserId()
+            db.collection("photoRequests").document(requestId).update(
+                mapOf(
+                    "status" to "REVOKED",
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
             ).await()
@@ -944,6 +1043,10 @@ class QabiltooFirestoreRepository(
                             "membershipTier" to m.membershipTier.take(30),
                             "prayerHabit" to com.example.qabiltoo.ProfileCreatedBy.normalizeNamazHabit(m.prayerHabit).take(80),
                             "createdBy" to m.createdBy.name,
+                            "gender" to (ProfileGender.fromRaw(m.gender)?.name ?: "FEMALE"),
+                            "state" to WorldLocationData.normalizeRegionState(m.state, m.country).take(60),
+                            "motherTongue" to WorldLocationData.normalizeMotherTongue(m.motherTongue, m.city, m.state).take(60),
+                            "ethnicity" to FieldValue.delete(),
                             "active" to true,
                             "updatedAt" to FieldValue.serverTimestamp(),
                         ),
@@ -955,14 +1058,17 @@ class QabiltooFirestoreRepository(
                         "displayName" to m.displayName.take(60),
                         "initials" to m.initials.take(3),
                         "age" to m.age,
-                        "gender" to m.gender,
+                        "gender" to (ProfileGender.fromRaw(m.gender)?.name ?: "FEMALE"),
                         "height" to m.height.take(30),
                         "maritalStatus" to m.maritalStatus.take(40),
                         "onBehalfOf" to m.createdBy.onBehalfOfValue,
                         "createdBy" to m.createdBy.name,
                         "city" to m.city.take(60),
-                        "state" to m.state.take(60),
+                        "state" to WorldLocationData.normalizeRegionState(m.state, m.country).take(60),
                         "country" to m.country.take(60),
+                        "nationality" to m.nationality.take(60),
+                        "motherTongue" to WorldLocationData.normalizeMotherTongue(m.motherTongue, m.city, m.state).take(60),
+                        "caste" to m.caste.take(60),
                         "profession" to m.profession.take(80),
                         "education" to m.education.take(100),
                         "income" to m.income.take(40),
@@ -1004,13 +1110,19 @@ class QabiltooFirestoreRepository(
     }
     }
 
+    data class LegacyMigrationResult(
+        val updatedCount: Int,
+        val flaggedGenderProfileIds: List<String>,
+    )
+
     /**
      * Idempotent backfill/migration for legacy Firestore profile documents:
      * 1) Converts Namaz Commitment `"Sometimes"` -> `"Occasionally"`
      * 2) Backfills missing/blank `"createdBy"` (`SELF` by default, or `PARENT`/`RELATIVE` when `onBehalfOf == "family"`).
-     * Admins can migrate all active docs; regular members safely normalize their own doc.
+     * 3) Standardizes gender strings (`male`/`m`/`groom` -> `MALE`, `female`/`f`/`bride` -> `FEMALE`) and flags unrecognized/missing records.
+     * 4) Normalizes Region/State + Mother Tongue and removes deprecated `ethnicity`.
      */
-    suspend fun migrateLegacyProfilesIfNeeded(isAdmin: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun migrateLegacyProfilesIfNeeded(isAdmin: Boolean = false): Result<LegacyMigrationResult> = withContext(Dispatchers.IO) {
         try {
             val uid = requireUserId()
             val docs = if (isAdmin) {
@@ -1019,13 +1131,33 @@ class QabiltooFirestoreRepository(
                 listOfNotNull(db.collection("profiles").document(uid).get().await().takeIf { it.exists() })
             }
             var updatedCount = 0
+            val flaggedGenderIds = mutableListOf<String>()
             val batch = db.batch()
             for (snap in docs) {
                 val doc = snap.toObject(ProfileDoc::class.java) ?: continue
+                val seedMatch = com.example.qabiltoo.QabiltooSeedMembers.ALL_21_MEMBERS.firstOrNull { it.id == snap.id }
                 val normalizedPrayer = com.example.qabiltoo.ProfileCreatedBy.normalizeNamazHabit(doc.prayerHabit)
                 val needsPrayerFix = doc.prayerHabit.equals("Sometimes", ignoreCase = true)
                 val needsCreatedByBackfill = doc.createdBy.isBlank()
-                if (!needsPrayerFix && !needsCreatedByBackfill) continue
+
+                val parsedGender = ProfileGender.fromRaw(doc.gender)
+                if (parsedGender == null) {
+                    flaggedGenderIds += snap.id
+                }
+                val needsGenderFix = parsedGender != null && doc.gender != parsedGender.name
+
+                val normalizedState = WorldLocationData.normalizeRegionState(doc.state, doc.country)
+                val needsStateFix = normalizedState.isNotBlank() && normalizedState != doc.state
+
+                val rawTongue = doc.motherTongue.ifBlank { seedMatch?.motherTongue ?: "" }
+                val normalizedTongue = WorldLocationData.normalizeMotherTongue(rawTongue, doc.city, normalizedState)
+                val needsTongueFix = normalizedTongue != doc.motherTongue
+
+                val hasDeprecatedEthnicity = snap.contains("ethnicity")
+
+                if (!needsPrayerFix && !needsCreatedByBackfill && !needsGenderFix && !needsStateFix && !needsTongueFix && !hasDeprecatedEthnicity) {
+                    continue
+                }
 
                 val resolvedCreatedBy = if (doc.createdBy.isNotBlank()) {
                     com.example.qabiltoo.ProfileCreatedBy.fromRaw(doc.createdBy, doc.onBehalfOf, doc.waliRelation)
@@ -1044,13 +1176,30 @@ class QabiltooFirestoreRepository(
                 if (needsCreatedByBackfill) {
                     patch["createdBy"] = resolvedCreatedBy.name
                 }
+                if (needsGenderFix) {
+                    patch["gender"] = parsedGender.name
+                }
+                if (needsStateFix) {
+                    patch["state"] = normalizedState
+                }
+                if (needsTongueFix) {
+                    patch["motherTongue"] = normalizedTongue
+                }
+                if (hasDeprecatedEthnicity) {
+                    patch["ethnicity"] = FieldValue.delete()
+                }
                 batch.update(snap.reference, patch)
                 updatedCount++
             }
             if (updatedCount > 0) {
                 batch.commit().await()
             }
-            Result.success(updatedCount)
+            Result.success(
+                LegacyMigrationResult(
+                    updatedCount = updatedCount,
+                    flaggedGenderProfileIds = flaggedGenderIds,
+                ),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1267,52 +1416,252 @@ class QabiltooFirestoreRepository(
         }
     }
 
+    /**
+     * Stores validated, EXIF-stripped ID scans strictly inside `/privateIdDocuments`
+     * (admin-only read access, never exposed on public profile documents) and submits
+     * a DPDP-consented verification request referencing only the opaque doc IDs and
+     * at most the last 4 digits of the ID number.
+     */
+    suspend fun uploadPrivateIdVerification(
+        memberName: String,
+        city: String,
+        docType: String,
+        lastFourDigits: String,
+        frontDoc: ValidatedIdDocument,
+        backDoc: ValidatedIdDocument? = null,
+        guardianDoc: ValidatedIdDocument? = null,
+        waliContactStatus: String,
+        targetTier: VerificationTier = VerificationTier.BLUE,
+        dpdpConsent: Boolean,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val uid = requireUserId()
+            require(dpdpConsent) { "Please confirm DPDP Act 2023 consent before uploading your ID." }
+            require(docType in IdDocumentHelper.ACCEPTED_DOC_TYPES) { "Unsupported document type." }
+            val safeLastFour = IdDocumentHelper.sanitizeLastFourDigits(lastFourDigits)
+            val safeTier = when (targetTier) {
+                VerificationTier.GOLD -> VerificationTier.GOLD
+                VerificationTier.GREEN -> VerificationTier.GREEN
+                VerificationTier.BLUE -> VerificationTier.BLUE
+            }
+            val cleanName = memberName.trim().take(60).let { if (it.length < 2) "Member" else it }
+            val cleanCity = city.trim().take(60).let { if (it.length < 2) "India" else it }
+            val cleanWali = waliContactStatus.trim().take(120).let { if (it.length < 2) "Family contact submitted" else it }
+
+            val batch = db.batch()
+            val frontRef = db.collection("privateIdDocuments").document()
+            batch.set(
+                frontRef,
+                mapOf(
+                    "ownerUid" to uid,
+                    "docType" to docType,
+                    "side" to "front",
+                    "fileName" to frontDoc.fileName.take(80),
+                    "mimeType" to frontDoc.mimeType,
+                    "lastFourDigits" to safeLastFour,
+                    "encodedDataUri" to frontDoc.encodedDataUri,
+                    "sizeBytes" to frontDoc.originalSizeBytes,
+                    "dpdpConsent" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            var backId = ""
+            if (backDoc != null) {
+                val backRef = db.collection("privateIdDocuments").document()
+                backId = backRef.id
+                batch.set(
+                    backRef,
+                    mapOf(
+                        "ownerUid" to uid,
+                        "docType" to docType,
+                        "side" to "back",
+                        "fileName" to backDoc.fileName.take(80),
+                        "mimeType" to backDoc.mimeType,
+                        "lastFourDigits" to safeLastFour,
+                        "encodedDataUri" to backDoc.encodedDataUri,
+                        "sizeBytes" to backDoc.originalSizeBytes,
+                        "dpdpConsent" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            var guardianId = ""
+            if (guardianDoc != null) {
+                val guardianRef = db.collection("privateIdDocuments").document()
+                guardianId = guardianRef.id
+                batch.set(
+                    guardianRef,
+                    mapOf(
+                        "ownerUid" to uid,
+                        "docType" to "Guardian ID",
+                        "side" to "front",
+                        "fileName" to guardianDoc.fileName.take(80),
+                        "mimeType" to guardianDoc.mimeType,
+                        "lastFourDigits" to "",
+                        "encodedDataUri" to guardianDoc.encodedDataUri,
+                        "sizeBytes" to guardianDoc.originalSizeBytes,
+                        "dpdpConsent" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            val reqRef = db.collection("verificationRequests").document()
+            batch.set(
+                reqRef,
+                mapOf(
+                    "userId" to uid,
+                    "memberName" to cleanName,
+                    "city" to cleanCity,
+                    "documentType" to docType,
+                    "waliContactStatus" to cleanWali,
+                    "targetTier" to safeTier.name,
+                    "decision" to "PENDING",
+                    "lastFourDigits" to safeLastFour,
+                    "dpdpConsent" to true,
+                    "hasFrontFile" to true,
+                    "hasBackFile" to (backDoc != null),
+                    "guardianDocSubmitted" to (guardianDoc != null),
+                    "frontDocId" to frontRef.id,
+                    "backDocId" to backId,
+                    "guardianDocId" to guardianId,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            batch.commit().await()
+            runCatching {
+                db.collection("profiles").document(uid).update(
+                    mapOf(
+                        "idStatus" to "PENDING",
+                        "idDeferred" to false,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "privateIdDocuments")
+            Result.failure(e)
+        }
+    }
+
+    /** Persists deferred ID status ("Upload Later") on the user's profile document. */
+    suspend fun deferIdUpload(): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val uid = requireUserId()
+            db.collection("profiles").document(uid).update(
+                mapOf(
+                    "idStatus" to "NOT_SUBMITTED",
+                    "idDeferred" to true,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "profiles/${auth.currentUser?.uid}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Audited admin-only read of a private government ID scan.
+     * Every access writes an immutable audit entry to `/idAccessAuditLogs` before returning the document.
+     */
+    suspend fun adminViewPrivateIdDocument(
+        docId: String,
+        requestId: String,
+        targetUid: String,
+        docType: String,
+    ): Result<PrivateIdDocumentDoc> = withContext(Dispatchers.IO) {
+        try {
+            val adminUid = requireUserId()
+            require(docId.isNotBlank()) { "No uploaded document attached." }
+            db.collection("idAccessAuditLogs").document().set(
+                mapOf(
+                    "adminUid" to adminUid,
+                    "requestId" to requestId,
+                    "targetUid" to targetUid,
+                    "docId" to docId,
+                    "docType" to docType.take(60),
+                    "viewedAt" to FieldValue.serverTimestamp(),
+                ),
+            ).await()
+            val snap = db.collection("privateIdDocuments").document(docId).get().await()
+            val doc = snap.toObject(PrivateIdDocumentDoc::class.java)
+                ?: return@withContext Result.failure(IllegalStateException("Document not found or already deleted per retention policy."))
+            Result.success(doc)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "privateIdDocuments/$docId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun reviewVerificationRequest(
         item: VerificationQueueItem,
         approve: Boolean,
+        rejectionReason: String = "",
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             requireUserId()
-        val reqRef = db.collection("verificationRequests").document(item.id)
-        val profileRef = db.collection("profiles").document(item.profileId)
-        val profileExists = if (approve) {
-            try {
+            val reqRef = db.collection("verificationRequests").document(item.id)
+            val profileRef = db.collection("profiles").document(item.profileId)
+            val profileExists = try {
                 profileRef.get().await().exists()
             } catch (_: Exception) {
                 false
             }
-        } else {
-            false
-        }
+            val cleanReason = if (approve) "" else rejectionReason.trim().take(240)
 
-        val batch = db.batch()
-        batch.update(
-            reqRef,
-            mapOf(
+            val batch = db.batch()
+            val reqUpdate = mutableMapOf<String, Any>(
                 "decision" to if (approve) "APPROVED" else "REJECTED",
                 "updatedAt" to FieldValue.serverTimestamp(),
-            ),
-        )
-        if (approve && profileExists) {
-            val newTrust = if (item.targetTier == VerificationTier.GOLD) 97 else 91
-            batch.update(
-                profileRef,
-                mapOf(
-                    "tier" to item.targetTier.name,
-                    "trustScore" to newTrust,
-                    "waliActive" to (item.targetTier == VerificationTier.GOLD),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
             )
+            if (!approve && cleanReason.isNotBlank()) {
+                reqUpdate["rejectionReason"] = cleanReason
+            }
+            batch.update(reqRef, reqUpdate)
+            if (approve && profileExists) {
+                val newTrust = when (item.targetTier) {
+                    VerificationTier.GOLD -> 97
+                    VerificationTier.GREEN -> 91
+                    VerificationTier.BLUE -> 82
+                }
+                batch.update(
+                    profileRef,
+                    mapOf(
+                        "tier" to item.targetTier.name,
+                        "trustScore" to newTrust,
+                        "waliActive" to (item.targetTier == VerificationTier.GOLD),
+                        "idStatus" to "APPROVED",
+                        "idDeferred" to false,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            } else if (!approve && profileExists) {
+                batch.update(
+                    profileRef,
+                    mapOf(
+                        "idStatus" to "REJECTED",
+                        "idDeferred" to false,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "verificationRequests/${item.id}")
+            Result.failure(e)
         }
-        batch.commit().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "verificationRequests/${item.id}")
-        Result.failure(e)
-    }
     }
 
     /** Admin CRM action: updates a member's verification tier, trust score, membership plan, or active status. */

@@ -1,11 +1,16 @@
 package com.example.qabiltoo
 
+import android.content.Context
 import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.qabiltoo.data.AuthInputValidator
+import com.example.qabiltoo.data.LocalPasswordVault
 import com.example.qabiltoo.data.OperationType
+import com.example.qabiltoo.data.PasswordAttemptLimiter
 import com.example.qabiltoo.data.PasswordSecurityHelper
+import com.example.qabiltoo.data.ProfileDoc
 import com.example.qabiltoo.data.QabiltooFirestoreRepository
 import com.example.qabiltoo.data.clearCredentialsAndSignOut
 import com.example.qabiltoo.data.handleFirestoreError
@@ -28,6 +33,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -60,6 +66,8 @@ class QabiltooViewModel(
     val uiState: StateFlow<QabiltooUiState> = _uiState.asStateFlow()
 
     private val adminFlagFlow = MutableStateFlow(false)
+    private val hasCheckedAdminFlow = MutableStateFlow(false)
+    private val hasLoadedMyProfileFlow = MutableStateFlow(false)
     private val myGenderFlow = MutableStateFlow<String?>(null)
     private val rawSearchInputFlow = MutableStateFlow("")
     private val activeMatchIdFlow = MutableStateFlow<String?>(null)
@@ -125,12 +133,43 @@ class QabiltooViewModel(
         syncJobs.forEach { it.cancel() }
         syncJobs.clear()
 
-        // Priority 1: Core user profile & admin status (fastest startup)
+        // Priority 1: Core user profile, security status & admin status (fastest startup)
         syncJobs += viewModelScope.launch {
             val admin = repository.checkIsAdmin(currentUserId)
             adminFlagFlow.value = admin
+            hasCheckedAdminFlow.value = true
             _uiState.update { it.copy(isAdmin = admin) }
             repository.migrateLegacyProfilesIfNeeded(isAdmin = admin)
+                .onSuccess { migration ->
+                    _uiState.update { state ->
+                        state.copy(
+                            flaggedGenderRecords = migration.flaggedGenderProfileIds,
+                            statusBanner = if (admin && migration.flaggedGenderProfileIds.isNotEmpty()) {
+                                "${migration.flaggedGenderProfileIds.size} profile(s) missing a valid Male/Female gender were flagged in Admin CRM."
+                            } else {
+                                state.statusBanner
+                            },
+                        )
+                    }
+                }
+        }
+
+        syncJobs += viewModelScope.launch {
+            repository.observeMySecurityHash(currentUserId)
+                .distinctUntilChanged()
+                .catch { error ->
+                    _uiState.update { it.copy(hasLoadedSecurityStatus = true) }
+                    handleOptionalStreamError(error, OperationType.GET, "users/$currentUserId/private/security")
+                }
+                .collect { hash ->
+                    _uiState.update {
+                        it.copy(
+                            hasLoadedSecurityStatus = true,
+                            hasPasswordHash = !hash.isNullOrBlank(),
+                            myPasswordHash = hash,
+                        )
+                    }
+                }
         }
 
         syncJobs += viewModelScope.launch {
@@ -139,11 +178,13 @@ class QabiltooViewModel(
                 .distinctUntilChanged()
                 .flowOn(Dispatchers.Default)
                 .catch { error ->
+                    hasLoadedMyProfileFlow.value = true
                     _uiState.update { it.copy(hasLoadedMyProfile = true) }
                     handleStreamError(error, OperationType.GET, "profiles/$currentUserId")
                 }
                 .collect { profile ->
                     myGenderFlow.value = profile?.gender
+                    hasLoadedMyProfileFlow.value = true
                     _uiState.update { state ->
                         state.copy(
                             myProfile = profile,
@@ -174,17 +215,31 @@ class QabiltooViewModel(
         }
 
         syncJobs += viewModelScope.launch {
-            combine(myGenderFlow, adminFlagFlow) { gender, isAdmin -> gender to isAdmin }
+            combine(
+                hasCheckedAdminFlow,
+                hasLoadedMyProfileFlow,
+                myGenderFlow,
+                adminFlagFlow,
+            ) { checkedAdmin, loadedProfile, gender, isAdmin ->
+                ProfileStreamGate(checkedAdmin, loadedProfile, gender, isAdmin)
+            }
                 .distinctUntilChanged()
-                .flatMapLatest { (gender, isAdmin) ->
-                    repository.observeActiveProfiles(myGender = gender, isAdmin = isAdmin)
-                        .map { docs ->
-                            val mapped = docs.map { it.toMemberProfile() }
-                            mapped to mapped.mapTo(HashSet(mapped.size)) { p -> p.id }
-                        }
-                        .flowOn(Dispatchers.Default)
-                        .catch { error -> handleStreamError(error, OperationType.LIST, "profiles") }
+                .flatMapLatest { gate ->
+                    if (!gate.checkedAdmin || (!gate.isAdmin && !gate.loadedProfile)) {
+                        // Wait until role and profile gender load so we never fire an unfiltered query rejected by firestore.rules
+                        emptyFlow()
+                    } else if (!gate.isAdmin && ProfileGender.fromRaw(gate.gender) == null) {
+                        flowOf(emptyList<ProfileDoc>())
+                    } else {
+                        repository.observeActiveProfiles(myGender = gate.gender, isAdmin = gate.isAdmin)
+                            .catch { error -> handleStreamError(error, OperationType.LIST, "profiles") }
+                    }
                 }
+                .map { docs ->
+                    val mapped = docs.map { it.toMemberProfile() }
+                    mapped to mapped.mapTo(HashSet(mapped.size)) { p -> p.id }
+                }
+                .flowOn(Dispatchers.Default)
                 .collect { (mapped, ids) ->
                     _uiState.update {
                         it.copy(
@@ -194,6 +249,25 @@ class QabiltooViewModel(
                             syncError = null,
                         )
                     }
+                }
+        }
+
+        syncJobs += viewModelScope.launch {
+            delay(180)
+            combine(myGenderFlow, adminFlagFlow) { gender, isAdmin -> gender to isAdmin }
+                .distinctUntilChanged()
+                .flatMapLatest { (gender, isAdmin) ->
+                    repository.observeMyProfileViewers(
+                        userId = currentUserId,
+                        myGender = gender,
+                        isAdmin = isAdmin,
+                    ).catch { error ->
+                        handleOptionalStreamError(error, OperationType.LIST, "profileViews")
+                        emit(emptyList())
+                    }
+                }
+                .collect { viewers ->
+                    _uiState.update { it.copy(profileViewers = viewers) }
                 }
         }
 
@@ -478,6 +552,31 @@ class QabiltooViewModel(
 
     fun openProfile(profileId: String) {
         val current = _uiState.value
+        val targetMember = current.findDirectoryProfile(profileId)
+        if (!current.isAdmin && profileId != current.currentUserId) {
+            if (profileId in current.blockedProfileIds) {
+                _uiState.update {
+                    it.copy(statusBanner = "This member is blocked. Unblock them to view their profile.")
+                }
+                return
+            }
+            val requiredGender = current.enforcedDiscoverGender
+            if (current.myProfile != null && requiredGender == null) {
+                _uiState.update {
+                    it.copy(
+                        showProfileEditor = true,
+                        statusBanner = "Please complete your Male/Female gender selection before viewing profiles.",
+                    )
+                }
+                return
+            }
+            if (requiredGender != null && targetMember != null && targetMember.genderEnum?.name != requiredGender) {
+                _uiState.update {
+                    it.copy(statusBanner = "Only opposite-gender profiles are accessible for matchmaking.")
+                }
+                return
+            }
+        }
         returnToAdminAfterProfile = current.showAdminConsole
         _uiState.update {
             it.copy(
@@ -485,6 +584,15 @@ class QabiltooViewModel(
                 activeExplorePage = null,
                 showAdminConsole = false,
             )
+        }
+        val viewer = current.myProfile
+        if (viewer != null && viewer.genderEnum != null &&
+            profileId != current.currentUserId &&
+            profileId in current.firestoreProfileIds
+        ) {
+            viewModelScope.launch {
+                repository.recordProfileView(viewer = viewer, targetUid = profileId)
+            }
         }
     }
 
@@ -567,15 +675,124 @@ class QabiltooViewModel(
         }
     }
 
-    fun savePasswordSecurityHash(rawPassword: String) {
-        if (rawPassword.length < 8) return
+    fun savePasswordSecurityHash(rawPassword: String, context: Context? = null) {
+        if (!AuthInputValidator.validatePassword(rawPassword).isValid) return
         viewModelScope.launch(Dispatchers.Default) {
             val hashed = PasswordSecurityHelper.hashPassword(rawPassword)
+            persistHashToLocalVault(context, hashed.encodedHash)
             repository.savePasswordSecurityHash(
                 encodedHash = hashed.encodedHash,
                 algorithm = hashed.algorithm,
             )
         }
+    }
+
+    fun completeMandatoryPasswordSetup(
+        context: Context,
+        newPassword: String,
+        confirmPassword: String = newPassword,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val validation = AuthInputValidator.validatePasswordWithConfirmation(newPassword, confirmPassword)
+        if (!validation.isValid) {
+            onResult(Result.failure(IllegalArgumentException(validation.error ?: "Invalid password.")))
+            return
+        }
+        viewModelScope.launch {
+            val hashed = withContext(Dispatchers.Default) {
+                PasswordSecurityHelper.hashPassword(newPassword)
+            }
+            val result = repository.savePasswordSecurityHash(
+                encodedHash = hashed.encodedHash,
+                algorithm = hashed.algorithm,
+            )
+            result.onSuccess {
+                persistHashToLocalVault(context, hashed.encodedHash)
+                _uiState.update {
+                    it.copy(
+                        hasLoadedSecurityStatus = true,
+                        hasPasswordHash = true,
+                        myPasswordHash = hashed.encodedHash,
+                        statusBanner = "Password created securely. Your account is now protected.",
+                    )
+                }
+            }
+            onResult(result)
+        }
+    }
+
+    fun changePassword(
+        context: Context,
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String = newPassword,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val state = _uiState.value
+        val identifier = currentUserEmail.ifBlank { currentUserPhone.ifBlank { currentUserId } }
+        val attemptCheck = PasswordAttemptLimiter.shared.canAttempt(identifier)
+        if (!attemptCheck.allowed) {
+            onResult(Result.failure(IllegalStateException(attemptCheck.errorMessage ?: "Too many failed attempts.")))
+            return
+        }
+
+        val validation = AuthInputValidator.validatePasswordWithConfirmation(newPassword, confirmPassword)
+        if (!validation.isValid) {
+            onResult(Result.failure(IllegalArgumentException(validation.error ?: "Invalid new password.")))
+            return
+        }
+        if (currentPassword.isNotBlank() && currentPassword == newPassword) {
+            onResult(Result.failure(IllegalArgumentException("New password must be different from your current password.")))
+            return
+        }
+
+        viewModelScope.launch {
+            val existingHash = state.myPasswordHash ?: withContext(Dispatchers.IO) {
+                LocalPasswordVault.getEncodedHash(context, identifier)
+            }
+            if (!existingHash.isNullOrBlank()) {
+                val matches = withContext(Dispatchers.Default) {
+                    PasswordSecurityHelper.verifyPassword(currentPassword, existingHash)
+                }
+                if (!matches) {
+                    val failure = PasswordAttemptLimiter.shared.recordFailure(identifier)
+                    onResult(Result.failure(IllegalArgumentException(failure.errorMessage ?: "Current password is incorrect.")))
+                    return@launch
+                }
+            }
+
+            PasswordAttemptLimiter.shared.reset(identifier)
+            val hashed = withContext(Dispatchers.Default) {
+                PasswordSecurityHelper.hashPassword(newPassword)
+            }
+            val result = repository.savePasswordSecurityHash(
+                encodedHash = hashed.encodedHash,
+                algorithm = hashed.algorithm,
+            )
+            result.onSuccess {
+                persistHashToLocalVault(context, hashed.encodedHash)
+                _uiState.update {
+                    it.copy(
+                        hasLoadedSecurityStatus = true,
+                        hasPasswordHash = true,
+                        myPasswordHash = hashed.encodedHash,
+                        statusBanner = "Password updated securely.",
+                    )
+                }
+            }
+            onResult(result)
+        }
+    }
+
+    private fun persistHashToLocalVault(context: Context?, encodedHash: String) {
+        val appContext = context?.applicationContext ?: return
+        val phone = _uiState.value.myPrivateContact?.phone.orEmpty().ifBlank { currentUserPhone }
+        listOf(currentUserEmail, currentUserPhone, phone)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .forEach { id ->
+                LocalPasswordVault.saveEncodedHash(appContext, id, encodedHash)
+            }
     }
 
     fun toggleShortlist(profileId: String) {
@@ -746,7 +963,21 @@ class QabiltooViewModel(
 
     fun requestMemberPhoto(profileId: String) {
         val state = _uiState.value
+        if (profileId == currentUserId) {
+            _uiState.update { it.copy(statusBanner = "You cannot request your own photos.") }
+            return
+        }
+        if (profileId in state.blockedProfileIds) {
+            _uiState.update { it.copy(statusBanner = "You cannot request photos from a blocked profile.") }
+            return
+        }
         val member = state.findDirectoryProfile(profileId) ?: return
+        val myGender = state.myProfile?.genderEnum
+        val targetGender = member.genderEnum
+        if (myGender != null && targetGender != null && myGender == targetGender) {
+            _uiState.update { it.copy(statusBanner = "Photo requests are only allowed between opposite genders.") }
+            return
+        }
         if (state.isPhotoUnlocked(profileId)) {
             _uiState.update {
                 it.copy(statusBanner = "${member.displayName}'s photos are already unlocked for you.")
@@ -754,7 +985,7 @@ class QabiltooViewModel(
             return
         }
         val existing = state.outgoingPhotoRequestFor(profileId)
-        if (existing != null && existing.status != PhotoRequestStatus.DECLINED) {
+        if (existing != null && existing.status != PhotoRequestStatus.DECLINED && existing.status != PhotoRequestStatus.REVOKED) {
             _uiState.update {
                 it.copy(
                     statusBanner = if (existing.status == PhotoRequestStatus.ACCEPTED) {
@@ -766,7 +997,27 @@ class QabiltooViewModel(
             }
             return
         }
+        if (existing != null && existing.isInDeclineCooldown()) {
+            val daysLeft = existing.daysUntilReRequest()
+            _uiState.update {
+                it.copy(
+                    statusBanner = "You can re-request ${member.displayName}'s photos in $daysLeft day${if (daysLeft == 1) "" else "s"}.",
+                )
+            }
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        val recentCount = state.allPhotoRequests.count {
+            !it.incoming && it.updatedAtMs > 0L && (nowMs - it.updatedAtMs) < 86_400_000L
+        }
+        if (recentCount >= PhotoRequestItem.MAX_DAILY_PHOTO_REQUESTS) {
+            _uiState.update {
+                it.copy(statusBanner = "Daily limit reached (${PhotoRequestItem.MAX_DAILY_PHOTO_REQUESTS} photo requests/day). Please try again tomorrow.")
+            }
+            return
+        }
         val myName = state.myProfile?.displayName ?: currentUserEmail.substringBefore("@").ifBlank { "Member" }
+        val myGenderCode = myGender?.name.orEmpty()
         if (profileId !in state.firestoreProfileIds) {
             val localReq = PhotoRequestItem(
                 id = "local_pr_${currentUserId}_$profileId",
@@ -777,6 +1028,8 @@ class QabiltooViewModel(
                 incoming = false,
                 status = PhotoRequestStatus.PENDING,
                 createdAt = "Just now",
+                updatedAtMs = nowMs,
+                requesterGender = myGenderCode,
             )
             _uiState.update {
                 it.copy(
@@ -789,11 +1042,12 @@ class QabiltooViewModel(
         viewModelScope.launch {
             repository.sendPhotoRequest(
                 requesterName = myName,
+                requesterGender = myGenderCode,
                 targetUid = profileId,
                 targetName = member.displayName,
             ).onSuccess {
                 _uiState.update {
-                    it.copy(statusBanner = "Photo request sent to ${member.displayName}. They can accept or decline it.")
+                    it.copy(statusBanner = "Photo request sent to ${member.displayName}. They (or their guardian) can accept or decline it.")
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -804,17 +1058,18 @@ class QabiltooViewModel(
     }
 
     fun respondToPhotoRequest(requestId: String, accept: Boolean) {
+        val nowMs = System.currentTimeMillis()
         if (requestId.startsWith("local_")) {
             val nextStatus = if (accept) PhotoRequestStatus.ACCEPTED else PhotoRequestStatus.DECLINED
             _uiState.update { s ->
                 s.copy(
                     localPhotoRequests = s.localPhotoRequests.map { req ->
-                        if (req.id == requestId) req.copy(status = nextStatus) else req
+                        if (req.id == requestId) req.copy(status = nextStatus, updatedAtMs = nowMs) else req
                     },
                     statusBanner = if (accept) {
                         "Photo request accepted — your photos are now visible to this member."
                     } else {
-                        "Photo request declined respectfully."
+                        "Photo request declined respectfully. Re-requests are blocked for 7 days."
                     },
                 )
             }
@@ -828,7 +1083,7 @@ class QabiltooViewModel(
                             statusBanner = if (accept) {
                                 "Photo request accepted — your photos are now visible to this member."
                             } else {
-                                "Photo request declined respectfully."
+                                "Photo request declined respectfully. Re-requests are blocked for 7 days."
                             },
                         )
                     }
@@ -836,6 +1091,34 @@ class QabiltooViewModel(
                 .onFailure { err ->
                     _uiState.update {
                         it.copy(statusBanner = err.localizedMessage ?: "Could not update photo request.")
+                    }
+                }
+        }
+    }
+
+    fun revokePhotoAccess(requestId: String) {
+        val nowMs = System.currentTimeMillis()
+        if (requestId.startsWith("local_")) {
+            _uiState.update { s ->
+                s.copy(
+                    localPhotoRequests = s.localPhotoRequests.map { req ->
+                        if (req.id == requestId) req.copy(status = PhotoRequestStatus.REVOKED, updatedAtMs = nowMs) else req
+                    },
+                    statusBanner = "Photo access revoked. Your photos are now blurred for this member.",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            repository.revokePhotoAccess(requestId)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(statusBanner = "Photo access revoked. Your photos are now blurred for this member.")
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(statusBanner = err.localizedMessage ?: "Could not revoke photo access.")
                     }
                 }
         }
@@ -932,6 +1215,8 @@ class QabiltooViewModel(
         fatherOccupationOther: String = "",
         photoGallery: List<String>? = null,
         photoPrivacy: String = "mutual_or_approved",
+        nationality: String = "Indian",
+        motherTongue: String = "Urdu",
         phoneCountryCode: String = "+91",
         phone: String,
         waliName: String,
@@ -983,6 +1268,8 @@ class QabiltooViewModel(
                             photoGallery = photoGallery,
                             photoPrivacy = photoPrivacy,
                             contactVisibility = contactVisibility,
+                            nationality = nationality,
+                            motherTongue = motherTongue,
                         )
                     }
                     val contactDeferred = async {
@@ -1047,6 +1334,8 @@ class QabiltooViewModel(
                     waliPhone = waliPhone.ifBlank { null },
                     contactVisibility = contactVisibility,
                     includeWaliFromStart = includeWaliFromStart,
+                    nationality = nationality,
+                    motherTongue = motherTongue,
                 )
             }
 
@@ -1298,17 +1587,102 @@ class QabiltooViewModel(
         }
     }
 
-    fun reviewVerification(queueId: String, approve: Boolean) {
+    fun uploadPrivateIdVerification(
+        docType: String,
+        lastFourDigits: String,
+        frontDoc: com.example.qabiltoo.data.ValidatedIdDocument,
+        backDoc: com.example.qabiltoo.data.ValidatedIdDocument? = null,
+        guardianDoc: com.example.qabiltoo.data.ValidatedIdDocument? = null,
+        waliContactStatus: String = "Family contact on file",
+        targetTier: VerificationTier = VerificationTier.BLUE,
+        dpdpConsent: Boolean,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        val myProfile = _uiState.value.myProfile
+        if (myProfile == null) {
+            _uiState.update {
+                it.copy(
+                    showProfileEditor = true,
+                    statusBanner = "Please save your profile first before uploading your ID.",
+                )
+            }
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            repository.uploadPrivateIdVerification(
+                memberName = myProfile.displayName,
+                city = myProfile.city,
+                docType = docType,
+                lastFourDigits = lastFourDigits,
+                frontDoc = frontDoc,
+                backDoc = backDoc,
+                guardianDoc = guardianDoc,
+                waliContactStatus = waliContactStatus,
+                targetTier = targetTier,
+                dpdpConsent = dpdpConsent,
+            ).onSuccess {
+                _uiState.update { state ->
+                    state.copy(
+                        myProfile = state.myProfile?.copy(idStatus = "PENDING", idDeferred = false),
+                        statusBanner = "Government ID uploaded to private vault — human review completes within 24 hours.",
+                    )
+                }
+                onComplete(true)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(statusBanner = err.localizedMessage ?: "Failed to upload ID document.")
+                }
+                onComplete(false)
+            }
+        }
+    }
+
+    fun deferIdUpload(onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deferIdUpload()
+                .onSuccess {
+                    _uiState.update { state ->
+                        state.copy(
+                            myProfile = state.myProfile?.copy(idStatus = "NOT_SUBMITTED", idDeferred = true),
+                            statusBanner = "You can upload your ID anytime from Edit Profile to unlock your Verified badge.",
+                        )
+                    }
+                    onComplete(true)
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(statusBanner = err.localizedMessage ?: "Could not update ID status right now.")
+                    }
+                    onComplete(false)
+                }
+        }
+    }
+
+    suspend fun adminFetchPrivateIdDocument(
+        docId: String,
+        requestId: String,
+        targetUid: String,
+        docType: String,
+    ): Result<com.example.qabiltoo.data.PrivateIdDocumentDoc> =
+        repository.adminViewPrivateIdDocument(
+            docId = docId,
+            requestId = requestId,
+            targetUid = targetUid,
+            docType = docType,
+        )
+
+    fun reviewVerification(queueId: String, approve: Boolean, rejectionReason: String = "") {
         val item = _uiState.value.verificationQueue.firstOrNull { it.id == queueId } ?: return
         viewModelScope.launch {
-            repository.reviewVerificationRequest(item, approve)
+            repository.reviewVerificationRequest(item, approve, rejectionReason)
                 .onSuccess {
                     _uiState.update {
                         it.copy(
                             statusBanner = if (approve) {
                                 "${item.memberName} approved — upgraded to ${item.targetTier.label}."
                             } else {
-                                "${item.memberName}'s submission flagged for re-upload."
+                                "${item.memberName}'s submission rejected${if (rejectionReason.isNotBlank()) " ($rejectionReason)" else ""} — member notified to re-upload."
                             },
                         )
                     }
@@ -1399,6 +1773,13 @@ class QabiltooViewModel(
             }
         }
     }
+
+    private data class ProfileStreamGate(
+        val checkedAdmin: Boolean,
+        val loadedProfile: Boolean,
+        val gender: String?,
+        val isAdmin: Boolean,
+    )
 
     private companion object {
         const val TAG = "QabiltooVM"

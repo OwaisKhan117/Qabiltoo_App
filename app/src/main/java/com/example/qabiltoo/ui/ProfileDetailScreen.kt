@@ -3,6 +3,7 @@ package com.example.qabiltoo.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,10 +78,12 @@ import com.example.R
 import com.example.qabiltoo.MemberProfile
 import com.example.qabiltoo.PhotoRequestItem
 import com.example.qabiltoo.PhotoRequestStatus
+import com.example.qabiltoo.ProfileGender
 import com.example.qabiltoo.ProposalItem
 import com.example.qabiltoo.ProposalStatus
 import com.example.qabiltoo.QabiltooContentData
 import com.example.qabiltoo.QabiltooSeedMembers
+import com.example.qabiltoo.WorldLocationData
 import com.example.ui.theme.QabiltooEmerald
 import com.example.ui.theme.QabiltooEmeraldDeep
 import com.example.ui.theme.QabiltooGold
@@ -107,12 +110,28 @@ fun ProfileDetailScreen(
     onOpenChat: () -> Unit,
     onReportMember: (reason: String, details: String) -> Unit,
     isBlocked: Boolean = false,
+    isSignedIn: Boolean = true,
+    onSignInClick: () -> Unit = {},
     onToggleBlock: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
     var showProposalDialog by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var lightboxInitialPage by remember { mutableStateOf<Int?>(null) }
+
+    lightboxInitialPage?.let { startPage ->
+        PhotoLightboxDialog(
+            profile = profile,
+            isSignedIn = isSignedIn,
+            photoUnlocked = photoUnlocked,
+            outgoingPhotoRequest = outgoingPhotoRequest,
+            initialPage = startPage,
+            onDismiss = { lightboxInitialPage = null },
+            onRequestPhoto = onRequestPhoto,
+            onSignInClick = onSignInClick,
+        )
+    }
     var showBlockDialog by remember { mutableStateOf(false) }
 
     val isMutualMatch = activeProposal?.status == ProposalStatus.ACCEPTED
@@ -275,9 +294,13 @@ fun ProfileDetailScreen(
                             color = Color.White,
                             textAlign = TextAlign.Center,
                         )
-                        val location = listOf(profile.city, profile.state, profile.country)
-                            .filter { it.isNotBlank() }
-                            .joinToString(", ")
+                        val location = if (WorldLocationData.isOutsideIndiaState(profile.state)) {
+                            "${profile.city}, ${profile.country} (NRI / Abroad)"
+                        } else {
+                            listOf(profile.city, profile.state, profile.country)
+                                .filter { it.isNotBlank() }
+                                .joinToString(", ")
+                        }
                         Text(
                             text = "${profile.profession} • $location",
                             style = MaterialTheme.typography.bodyMedium,
@@ -294,7 +317,12 @@ fun ProfileDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            VerificationBadgeChip(tier = profile.tier)
+                            if (profile.hasApprovedId) {
+                                VerificationBadgeChip(tier = profile.tier)
+                            } else {
+                                IdPendingBadgeChip(idStatus = profile.idStatus, idDeferred = profile.idDeferred, darkSurface = true)
+                            }
+                            GenderRoleBadge(genderEnum = profile.genderEnum, darkSurface = true)
                             ProfileManagementBadge(createdBy = profile.createdBy, darkSurface = true)
                             if (profile.membershipTier != "Free" && profile.membershipTier.isNotBlank()) {
                                 Surface(
@@ -314,61 +342,62 @@ fun ProfileDetailScreen(
                             }
                         }
 
-                        // Photo Privacy / Request Photo CTA
-                        if (!isOwnProfile && !photoUnlocked) {
-                            val reqStatus = outgoingPhotoRequest?.status
-                            val canRequest = reqStatus == null || reqStatus == PhotoRequestStatus.DECLINED
-                            Button(
-                                enabled = canRequest,
-                                onClick = onRequestPhoto,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = QabiltooGold,
-                                    contentColor = QabiltooEmeraldDeep,
-                                    disabledContainerColor = Color.Black.copy(alpha = 0.35f),
-                                    disabledContentColor = Color.White,
+                        // Prominent "View Photo" button on full profile page (respects privacy inside lightbox)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = { lightboxInitialPage = 0 },
+                                border = BorderStroke(1.2.dp, QabiltooGold),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color.Black.copy(alpha = 0.28f),
+                                    contentColor = Color.White,
                                 ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .height(48.dp)
-                                    .testTag("detail_request_photo_button"),
+                                    .testTag("detail_view_photo_button"),
                             ) {
-                                Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = when (reqStatus) {
-                                        PhotoRequestStatus.PENDING -> "Photo Request Sent (Pending)"
-                                        PhotoRequestStatus.DECLINED -> "Request Photo Again"
-                                        PhotoRequestStatus.ACCEPTED -> "Photos Unlocked"
-                                        null -> "Request Photo"
-                                    },
-                                    fontWeight = FontWeight.Bold,
+                                Icon(
+                                    imageVector = Icons.Filled.PhotoCamera,
+                                    contentDescription = null,
+                                    tint = QabiltooGold,
+                                    modifier = Modifier.size(18.dp),
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("View Photo", fontWeight = FontWeight.Bold)
                             }
-                        } else {
-                            Surface(
-                                color = Color.Black.copy(alpha = 0.30f),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, QabiltooGold.copy(alpha = 0.45f)),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+
+                            if (!isOwnProfile && !photoUnlocked) {
+                                val reqStatus = outgoingPhotoRequest?.status
+                                val canRequest = reqStatus == null ||
+                                    reqStatus == PhotoRequestStatus.DECLINED ||
+                                    reqStatus == PhotoRequestStatus.REVOKED
+                                Button(
+                                    enabled = canRequest,
+                                    onClick = onRequestPhoto,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = QabiltooGold,
+                                        contentColor = QabiltooEmeraldDeep,
+                                        disabledContainerColor = Color.Black.copy(alpha = 0.35f),
+                                        disabledContentColor = Color.White,
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("detail_request_photo_button"),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.LockOpen,
-                                        contentDescription = null,
-                                        tint = QabiltooGold,
-                                        modifier = Modifier.size(16.dp),
-                                    )
                                     Text(
-                                        text = if (isOwnProfile) {
-                                            "This is your public-safe directory card"
-                                        } else {
-                                            "Photos unlocked for your profile"
+                                        text = when (reqStatus) {
+                                            PhotoRequestStatus.PENDING -> "Request pending"
+                                            PhotoRequestStatus.DECLINED -> "Request Again"
+                                            PhotoRequestStatus.REVOKED -> "Request Again"
+                                            PhotoRequestStatus.ACCEPTED -> "Unlocked"
+                                            null -> "Request Photo"
                                         },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
                                     )
                                 }
                             }
@@ -391,7 +420,9 @@ fun ProfileDetailScreen(
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     border = BorderStroke(1.dp, QabiltooGold.copy(alpha = 0.6f)),
-                                    modifier = Modifier.size(width = 148.dp, height = 186.dp),
+                                    modifier = Modifier
+                                        .size(width = 148.dp, height = 186.dp)
+                                        .clickable { lightboxInitialPage = idx },
                                 ) {
                                     MemberPhotoImage(
                                         photoSource = uri,
@@ -409,8 +440,15 @@ fun ProfileDetailScreen(
 
             // 2. Personal Introduction & Career
             item {
+                val resolvedState = profile.state.ifBlank {
+                    WorldLocationData.normalizeRegionState("", profile.country)
+                }
+                val resolvedTongue = profile.motherTongue.ifBlank { "Urdu" }
                 val introLines = buildList {
                     add(profile.bio)
+                    add("Gender: ${profile.genderDetailLabel} (${profile.genderBadgeLabel})")
+                    add("Region / State: $resolvedState")
+                    add("Mother Tongue: $resolvedTongue")
                     add("Education: ${profile.education}")
                     if (profile.income.isNotBlank()) add("Annual Income: ${profile.income}")
                     add("Height: ${profile.height} · Marital Status: ${profile.maritalStatus}")
@@ -447,7 +485,7 @@ fun ProfileDetailScreen(
                         add("Maslak / Tradition: $maslakText")
                     }
                     add("Quran Level: ${profile.quranLevel}")
-                    if (profile.gender == "female" && profile.hijabBeard.isNotBlank()) {
+                    if (profile.genderEnum == ProfileGender.FEMALE && profile.hijabBeard.isNotBlank()) {
                         add("Hijab / Modesty: ${profile.hijabBeard}")
                     }
                     add("Target Nikah Timeline: ${profile.nikahTimeline}")

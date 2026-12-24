@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.qabiltoo.MemberProfile
+import com.example.qabiltoo.ProfileGender
 import com.example.qabiltoo.VerificationTier
 import com.example.ui.theme.QabiltooEmerald
 import com.example.ui.theme.QabiltooEmeraldDeep
@@ -195,12 +196,12 @@ fun AdminOperationsConsoleHeader(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(QabiltooGold.copy(alpha = 0.14f))
-                                .padding(4.dp),
+                                .background(Color.White)
+                                .padding(3.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Image(
-                                painter = painterResource(id = R.drawable.ic_qabiltoo_rings_mark),
+                                painter = painterResource(id = R.drawable.ic_qabiltoo_rings_logo),
                                 contentDescription = "Qabiltoo Operations",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize(),
@@ -423,10 +424,10 @@ fun AdminOperationsOverviewTab(
     onJumpToLeads: () -> Unit,
 ) {
     val bridesCount = remember(allMembers) {
-        allMembers.count { it.gender.equals("female", ignoreCase = true) }
+        allMembers.count { it.genderEnum == ProfileGender.FEMALE }
     }
     val groomsCount = remember(allMembers) {
-        allMembers.count { !it.gender.equals("female", ignoreCase = true) }
+        allMembers.count { it.genderEnum == ProfileGender.MALE }
     }
     val verifiedCount = remember(allMembers) {
         // ID-verified includes all reviewed members (or GOLD/GREEN + verified blue)

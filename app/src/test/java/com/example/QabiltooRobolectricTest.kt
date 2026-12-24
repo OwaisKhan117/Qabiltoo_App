@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.example.qabiltoo.DiscoverFilter
 import com.example.qabiltoo.MemberProfile
@@ -206,13 +209,18 @@ class QabiltooRobolectricTest {
         // Full-screen VerticalPager is shown for Best Matches and Request Photo is NOT overlaid on Discover photos
         composeTestRule.onNodeWithTag("discover_fullscreen_pager").assertIsDisplayed()
         composeTestRule.onNodeWithText("Request Photo", substring = true).assertDoesNotExist()
-        composeTestRule.onAllNodesWithText("Photo privacy-protected").onFirst().assertIsDisplayed()
+        // Seed directory intentionally mixes Public ("all_verified") and Locked ("private") profiles
+        val hasPublic = QabiltooSeedMembers.ALL_21_MEMBERS.any { it.photoPrivacy == "all_verified" }
+        val hasLocked = QabiltooSeedMembers.ALL_21_MEMBERS.any { it.photoPrivacy == "private" }
+        assertTrue(hasPublic && hasLocked)
 
-        // Open Search Profiles modal sheet -> screenshot-aligned Height & Mother Tongue filters appear
+        // Open Search Profiles modal sheet -> Height, Region / State & Mother Tongue appear (no Ethnicity)
         composeTestRule.onNodeWithTag("discover_open_filters_sheet").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("search_profiles_title").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("filter_row_region_state").assertExists()
         composeTestRule.onNodeWithTag("filter_row_mother_tongue").assertExists()
+        composeTestRule.onNodeWithTag("filter_row_ethnicity").assertDoesNotExist()
         composeTestRule.onNodeWithTag("apply_search_profiles_button").performClick()
         composeTestRule.waitForIdle()
 
@@ -246,7 +254,7 @@ class QabiltooRobolectricTest {
                     uiState = nonAdminState,
                     isDemoAdminMode = demoMode,
                     onSubmitVerification = { _, _, _ -> },
-                    onReviewVerification = { _, _ -> },
+                    onReviewVerification = { _, _, _ -> },
                     onResolveReport = { _, _ -> },
                     onPublishStory = { _, _, _, _, _, _, _ -> },
                     onUpdateLeadFollowUp = { _, _, _ -> },
@@ -480,8 +488,7 @@ class QabiltooRobolectricTest {
     }
 
     @Test
-    fun memberHomeDashboard_rendersInteractive3DShowcaseCardAndTriggersExplore() {
-        var explored = false
+    fun memberHomeDashboard_excludesRemoved3DShowcaseCard() {
         val uiState = QabiltooUiState(
             currentUserId = "uid_me",
             currentUserEmail = "zaid@qabiltoo.in",
@@ -492,7 +499,7 @@ class QabiltooRobolectricTest {
             QabiltooTheme {
                 MemberHomeDashboard(
                     uiState = uiState,
-                    onNavigateDiscover = { explored = true },
+                    onNavigateDiscover = {},
                     onNavigateMatches = {},
                     onNavigateChat = {},
                     onNavigateProfile = {},
@@ -506,11 +513,8 @@ class QabiltooRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("home_3d_showcase_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("3D SUNNAH NIKAH", substring = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("home_3d_showcase_card").performClick()
-        composeTestRule.waitForIdle()
-        assertTrue(explored)
+        composeTestRule.onNodeWithTag("home_3d_showcase_card").assertDoesNotExist()
+        composeTestRule.onNodeWithText("3D SUNNAH NIKAH", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -608,9 +612,17 @@ class QabiltooRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        // Two-tab switcher ("Gmail" and "Mobile Number") + Google Sign-In
+        // Three-tab switcher ("Password", "Gmail", "Mobile") with mandatory Password login default
+        composeTestRule.onNodeWithTag("auth_tab_password").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("auth_identifier_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("auth_password_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("auth_password_signin_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("auth_tab_gmail").assertIsDisplayed()
         composeTestRule.onNodeWithTag("auth_tab_mobile_otp").assertIsDisplayed()
+
+        // Switch to Gmail tab -> Google Sign-In button renders
+        composeTestRule.onNodeWithTag("auth_tab_gmail").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("auth_google_signin_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("auth_create_profile_cta").performScrollTo().assertIsDisplayed()
 
@@ -648,18 +660,62 @@ class QabiltooRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
+        // Step 1 requires explicit gender selection (no default)
+        composeTestRule.onNodeWithTag("wizard_next_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Please select Bride (Female) or Groom (Male)", substring = true).assertExists()
+
+        // Select Bride (Female) and advance to Step 2
+        composeTestRule.onNodeWithTag("wizard_gender_female").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("wizard_next_button").performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("wizard_phone_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("wizard_google_connect_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("wizard_confirm_password_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("wizard_password_strength_meter").performScrollTo().assertIsDisplayed()
+        // Continue button starts disabled until valid & matching passwords are entered
+        composeTestRule.onNodeWithTag("wizard_next_button").assertIsNotEnabled()
 
-        // Generate 16-char password -> Copy button & Regenerate label appear
+        // Generate 16-char password -> fills both fields, single Generate button remains; Copy & Regenerate are removed
         composeTestRule.onNodeWithTag("wizard_generate_password_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("wizard_copy_password_button").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Regenerate", substring = true).assertExists()
+        composeTestRule.onNodeWithTag("wizard_copy_password_button").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Regenerate", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Generate secure password").assertExists()
+        composeTestRule.onNodeWithTag("wizard_password_match_message").performScrollTo().assertExists()
+        composeTestRule.onNodeWithText("Passwords match").assertExists()
+        composeTestRule.onNodeWithTag("wizard_next_button").assertIsEnabled()
+
+        // Mismatching confirm password shows inline error and disables Continue button
+        composeTestRule.onNodeWithTag("wizard_confirm_password_input").performScrollTo().performTextClearance()
+        composeTestRule.onNodeWithTag("wizard_confirm_password_input").performTextInput("Mismatch123!")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Passwords do not match").assertExists()
+        composeTestRule.onNodeWithTag("wizard_next_button").assertIsNotEnabled()
+    }
+
+    @Test
+    fun authInputValidator_validatesPasswordConfirmationMatch() {
+        val mismatch = com.example.qabiltoo.data.AuthInputValidator.validatePasswordWithConfirmation(
+            "ValidPass1!",
+            "OtherPass1!",
+        )
+        assertTrue(!mismatch.isValid)
+        assertEquals("Passwords do not match", mismatch.error)
+
+        val emptyConfirm = com.example.qabiltoo.data.AuthInputValidator.validatePasswordWithConfirmation(
+            "ValidPass1!",
+            "",
+        )
+        assertTrue(!emptyConfirm.isValid)
+
+        val valid = com.example.qabiltoo.data.AuthInputValidator.validatePasswordWithConfirmation(
+            "ValidPass1!",
+            "ValidPass1!",
+        )
+        assertTrue(valid.isValid)
     }
 
     @Test
@@ -704,9 +760,10 @@ class QabiltooRobolectricTest {
         assertTrue(composeTestRule.onAllNodesWithText("Qabiltoo").fetchSemanticsNodes().size >= 4)
         composeTestRule.onNodeWithText("Qabilt").assertDoesNotExist()
 
-        // Managed by Family badge in ProfileDetail header
+        // Managed by Family badge + standardized Gender badge in ProfileDetail header
         composeTestRule.onNodeWithTag("profile_management_badge_parent").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Managed by Family").assertExists()
+        composeTestRule.onNodeWithTag("gender_badge_female").assertExists()
 
         // Dedicated Namaz Commitment section inside Deen details
         composeTestRule.onAllNodes(hasScrollAction()).onFirst()
@@ -714,6 +771,46 @@ class QabiltooRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("profile_detail_namaz_section").assertIsDisplayed()
         composeTestRule.onNodeWithText("Namaz Commitment: Occasionally").assertExists()
+        composeTestRule.onAllNodes(hasScrollAction()).onFirst()
+            .performScrollToNode(hasText("Region / State:", substring = true))
+        composeTestRule.onNodeWithText("Region / State:", substring = true).assertExists()
+        composeTestRule.onNodeWithText("Mother Tongue:", substring = true).assertExists()
+    }
+
+    @Test
+    fun appearanceMode_togglesBetweenDaylightAndNightMode() {
+        var mode by mutableStateOf(com.example.ui.theme.AppThemeMode.DAYLIGHT)
+        var capturedBg = androidx.compose.ui.graphics.Color.Unspecified
+
+        composeTestRule.setContent {
+            val controller = com.example.ui.theme.ThemeModeController(
+                themeMode = mode,
+                onSelectThemeMode = { mode = it },
+            )
+            QabiltooTheme(
+                darkTheme = mode == com.example.ui.theme.AppThemeMode.NIGHT,
+                themeController = controller,
+            ) {
+                capturedBg = androidx.compose.material3.MaterialTheme.colorScheme.background
+                Column {
+                    com.example.qabiltoo.ui.ThemeModeToggleButton(testTag = "test_theme_toggle")
+                    com.example.qabiltoo.ui.AppearanceModeSelectorCard()
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(com.example.ui.theme.AppThemeMode.DAYLIGHT, mode)
+        assertEquals(com.example.ui.theme.QabiltooIvory, capturedBg)
+
+        composeTestRule.onNodeWithTag("theme_option_night").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(com.example.ui.theme.AppThemeMode.NIGHT, mode)
+        assertEquals(com.example.ui.theme.DarkEmeraldBg, capturedBg)
+
+        composeTestRule.onNodeWithTag("test_theme_toggle").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(com.example.ui.theme.AppThemeMode.DAYLIGHT, mode)
+        assertEquals(com.example.ui.theme.QabiltooIvory, capturedBg)
     }
 }
 

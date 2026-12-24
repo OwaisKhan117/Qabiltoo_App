@@ -61,6 +61,7 @@ import com.example.qabiltoo.LeadFollowUpStatus
 import com.example.qabiltoo.MemberAccountStatus
 import com.example.qabiltoo.MemberProfile
 import com.example.qabiltoo.ModerationReportItem
+import com.example.qabiltoo.ProfileGender
 import com.example.qabiltoo.QabiltooSeedMembers
 import com.example.qabiltoo.QabiltooUiState
 import com.example.qabiltoo.ReportStatus
@@ -70,6 +71,7 @@ import com.example.qabiltoo.VerificationQueueItem
 import com.example.qabiltoo.VerificationTier
 import com.example.ui.theme.QabiltooEmerald
 import com.example.ui.theme.QabiltooGold
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -77,7 +79,10 @@ fun AdminOperationsScreen(
     uiState: QabiltooUiState,
     isDemoAdminMode: Boolean = false,
     onSubmitVerification: (String, String, VerificationTier) -> Unit,
-    onReviewVerification: (String, Boolean) -> Unit,
+    onReviewVerification: (String, Boolean, String) -> Unit,
+    onViewPrivateIdDocument: suspend (docId: String, requestId: String, targetUid: String, docType: String) -> Result<com.example.qabiltoo.data.PrivateIdDocumentDoc> = { _, _, _, _ ->
+        Result.failure(IllegalStateException("Private ID vault unavailable in demo mode."))
+    },
     onResolveReport: (String, ReportStatus) -> Unit,
     onPublishStory: (String, String, String, String, String, String, String) -> Unit,
     onUpdateLeadFollowUp: (String, LeadFollowUpStatus, String) -> Unit = { _, _, _ -> },
@@ -208,8 +213,8 @@ fun AdminOperationsScreen(
                 CrmQuickFilter.ACTIVE_MATCHMAKING -> rec?.accountStatus == MemberAccountStatus.ACTIVE
                 CrmQuickFilter.ASSISTED_VIP -> rec?.stage == CrmPipelineStage.ASSISTED_COUNSELING || member.hasUnlimitedMembership
                 CrmQuickFilter.NEEDS_REVIEW -> rec?.stage == CrmPipelineStage.VERIFICATION_PENDING || rec?.accountStatus == MemberAccountStatus.UNDER_REVIEW
-                CrmQuickFilter.BRIDES -> member.gender.equals("female", ignoreCase = true)
-                CrmQuickFilter.GROOMS -> !member.gender.equals("female", ignoreCase = true)
+                CrmQuickFilter.BRIDES -> member.genderEnum == ProfileGender.FEMALE
+                CrmQuickFilter.GROOMS -> member.genderEnum == ProfileGender.MALE
                 CrmQuickFilter.SUSPENDED -> rec?.accountStatus == MemberAccountStatus.SUSPENDED
             }
             if (!matchesFilter) return@filter false
@@ -351,6 +356,35 @@ fun AdminOperationsScreen(
                         onJumpToCrm = { selectedAdminTab = 1 },
                         onJumpToLeads = { selectedAdminTab = 2 },
                     )
+                }
+
+                if (uiState.flaggedGenderRecords.isNotEmpty()) {
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_flagged_gender_banner"),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                            shape = RoundedCornerShape(16.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "Data Audit: ${uiState.flaggedGenderRecords.size} Profile(s) Missing Valid Gender (MALE/FEMALE)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    text = "Profile IDs: ${uiState.flaggedGenderRecords.joinToString(", ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (!isDemoAdminMode) {
@@ -656,7 +690,7 @@ fun AdminOperationsScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${member.profession} · ${member.city}, ${member.country} · ${member.maritalStatus}",
+                                            text = "${member.profession} · ${member.city}, ${member.state} · ${member.motherTongue} · ${member.maritalStatus}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -680,6 +714,8 @@ fun AdminOperationsScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     VerificationBadgeChip(tier = member.tier)
+                                    GenderRoleBadge(genderEnum = member.genderEnum)
+                                    ProfileManagementBadge(createdBy = member.createdBy)
                                     TrustScorePill(score = member.trustScore)
                                     Surface(
                                         color = if (member.role == "admin") {
@@ -779,22 +815,23 @@ fun AdminOperationsScreen(
                                         true,
                                     )
                                 } else {
-                                    onReviewVerification(item.id, true)
+                                    onReviewVerification(item.id, true, "")
                                 }
                             },
-                            onReject = {
+                            onRejectWithReason = { reason ->
                                 if (isDemoAdminMode) {
                                     demoVerifications = demoVerifications.map { existing ->
                                         if (existing.id == item.id) {
-                                            existing.copy(decision = VerificationDecision.REJECTED)
+                                            existing.copy(decision = VerificationDecision.REJECTED, rejectionReason = reason)
                                         } else {
                                             existing
                                         }
                                     }
                                 } else {
-                                    onReviewVerification(item.id, false)
+                                    onReviewVerification(item.id, false, reason)
                                 }
                             },
+                            onViewPrivateIdDocument = onViewPrivateIdDocument,
                         )
                     }
                 }
@@ -1056,8 +1093,101 @@ private fun VerificationQueueCard(
     item: VerificationQueueItem,
     canReview: Boolean,
     onApprove: () -> Unit,
-    onReject: () -> Unit,
+    onRejectWithReason: (String) -> Unit,
+    onViewPrivateIdDocument: suspend (docId: String, requestId: String, targetUid: String, docType: String) -> Result<com.example.qabiltoo.data.PrivateIdDocumentDoc>,
 ) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var showRejectDialog by remember { mutableStateOf(false) }
+    var rejectReason by remember { mutableStateOf("") }
+    var viewingDoc by remember { mutableStateOf<com.example.qabiltoo.data.PrivateIdDocumentDoc?>(null) }
+    var docLoadError by remember { mutableStateOf<String?>(null) }
+    var isFetchingDoc by remember { mutableStateOf(false) }
+
+    if (showRejectDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showRejectDialog = false },
+            title = { Text("Reject ID Submission") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Provide a clear reason so ${item.memberName} can re-upload a valid ID from Edit Profile.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = rejectReason,
+                        onValueChange = { rejectReason = it.take(200) },
+                        label = { Text("Rejection reason") },
+                        placeholder = { Text("e.g., Image blurry, please re-upload clear scan") },
+                        singleLine = false,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRejectDialog = false
+                        onRejectWithReason(rejectReason.trim().ifBlank { "Please upload a clearer government ID scan." })
+                        rejectReason = ""
+                    },
+                ) {
+                    Text("Reject & Notify")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showRejectDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    viewingDoc?.let { doc ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { viewingDoc = null },
+            title = { Text("Audited ID View · ${doc.docType} (${doc.side})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Access recorded in /idAccessAuditLogs. File: ${doc.fileName} (${doc.mimeType})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (doc.mimeType.startsWith("image/") && doc.encodedDataUri.startsWith("data:image/")) {
+                        val bytes = remember(doc.encodedDataUri) {
+                            com.example.qabiltoo.data.PhotoEncodingHelper.decodeDataUriToBytes(doc.encodedDataUri)
+                        }
+                        if (bytes != null) {
+                            coil.compose.AsyncImage(
+                                model = bytes,
+                                contentDescription = "Uploaded government ID preview",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(220.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                            )
+                        }
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "PDF document verified (${com.example.qabiltoo.data.IdDocumentHelper.formatFileSize(doc.sizeBytes)}). Last 4 digits: ${doc.lastFourDigits.ifBlank { "Not provided" }}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { viewingDoc = null }) { Text("Close") }
+            },
+        )
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -1104,7 +1234,41 @@ private fun VerificationQueueCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(text = "Documents: ${item.documentType}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    if (item.lastFourDigits.isNotBlank()) {
+                        Text(text = "Masked ID: •••• ${item.lastFourDigits}", style = MaterialTheme.typography.bodySmall)
+                    }
                     Text(text = "Guardian Check: ${item.waliContactStatus}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (item.dpdpConsent) {
+                        Text(text = "DPDP Act 2023 consent confirmed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            if (canReview && item.hasFrontFile && item.frontDocId.isNotBlank()) {
+                OutlinedButton(
+                    enabled = !isFetchingDoc,
+                    onClick = {
+                        scope.launch {
+                            isFetchingDoc = true
+                            docLoadError = null
+                            onViewPrivateIdDocument(item.frontDocId, item.id, item.profileId, item.documentType)
+                                .onSuccess { viewingDoc = it }
+                                .onFailure { docLoadError = it.localizedMessage ?: "Could not load document." }
+                            isFetchingDoc = false
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("view_id_${item.id}"),
+                ) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isFetchingDoc) "Logging Audit & Loading..." else "View Front ID (Audited)")
+                }
+                docLoadError?.let { msg ->
+                    Text(text = msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                 }
             }
 
@@ -1113,7 +1277,7 @@ private fun VerificationQueueCard(
                     if (canReview) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
-                                onClick = onReject,
+                                onClick = { showRejectDialog = true },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -1122,7 +1286,7 @@ private fun VerificationQueueCard(
                             ) {
                                 Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Flag")
+                                Text("Reject")
                             }
                             Button(
                                 onClick = onApprove,
@@ -1163,7 +1327,11 @@ private fun VerificationQueueCard(
                 VerificationDecision.REJECTED -> {
                     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
                         Text(
-                            text = "Flagged for clearer document re-submission",
+                            text = if (item.rejectionReason.isNotBlank()) {
+                                "Rejected: ${item.rejectionReason}"
+                            } else {
+                                "Flagged for clearer document re-submission"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

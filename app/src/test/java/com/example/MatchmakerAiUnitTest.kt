@@ -38,7 +38,7 @@ class MatchmakerAiUnitTest {
         assertTrue(summary.contains("Open to Relocate"))
 
         val advanced = extracted.toAdvancedFilterState()
-        assertEquals("female", advanced.gender)
+        assertEquals("FEMALE", advanced.gender)
         assertEquals("Hyderabad", advanced.city)
         assertEquals("Telangana", advanced.state)
         assertEquals("Sunni", advanced.sect)
@@ -64,7 +64,7 @@ class MatchmakerAiUnitTest {
             .mapIndexed { idx, p -> if (idx == 0) p.copy(maslak = "Deobandi") else p }
         val prompt = MatchmakerAiService.buildMatchmakerPrompt(
             userKeywords = "Deobandi Mumbai UX Designer",
-            myProfile = QabiltooSeedMembers.ALL_21_MEMBERS.first { it.gender == "male" && it.role != "admin" },
+            myProfile = QabiltooSeedMembers.ALL_21_MEMBERS.first { it.gender == "MALE" && it.role != "admin" },
             directoryProfiles = members,
             recentHistory = listOf(
                 AssistantTurnHistory(fromUser = true, text = "Mumbai matches"),
@@ -72,7 +72,7 @@ class MatchmakerAiUnitTest {
             ),
         )
 
-        assertTrue(prompt.contains("LIVE QABILTOO MEMBER DIRECTORY (20 MEMBERS)"))
+        assertTrue(prompt.contains("LIVE QABILTOO MEMBER DIRECTORY (10 MEMBERS)"))
         assertTrue(prompt.contains("id=seed_f1"))
         assertTrue(prompt.contains("city=Mumbai"))
         assertTrue(prompt.contains("sect=Sunni"))
@@ -132,17 +132,17 @@ class MatchmakerAiUnitTest {
     }
 
     @Test
-    fun buildMatchmakerPrompt_prioritizesOppositeGenderProfilesFirst() {
+    fun buildMatchmakerPrompt_strictlyFiltersToOppositeGenderProfiles() {
         val members = QabiltooSeedMembers.ALL_21_MEMBERS.filter { it.role != "admin" }
-        val maleUser = members.first { it.gender == "male" }
+        val maleUser = members.first { it.gender == "MALE" }
         val prompt = MatchmakerAiService.buildMatchmakerPrompt(
             userKeywords = "Suggest compatible Rishtas",
             myProfile = maleUser,
             directoryProfiles = members,
             recentHistory = emptyList(),
         )
-        val firstFemaleIdx = prompt.indexOf("gender=female")
-        val firstMaleIdx = prompt.indexOf("gender=male", startIndex = prompt.indexOf("LIVE QABILTOO MEMBER DIRECTORY"))
-        assertTrue(firstFemaleIdx > 0 && firstMaleIdx > firstFemaleIdx)
+        val directorySection = prompt.substringAfter("LIVE QABILTOO MEMBER DIRECTORY")
+        assertTrue(directorySection.contains("gender=FEMALE"))
+        assertFalse(directorySection.contains("gender=MALE"))
     }
 }

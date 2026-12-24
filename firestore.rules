@@ -51,11 +51,11 @@ service cloud.firestore {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
         ('gender' in myProfileDoc().data) &&
-        myProfileDoc().data.gender in ['male', 'female'];
+        myProfileDoc().data.gender in ['MALE', 'FEMALE'];
     }
 
     function requiredDiscoverGender() {
-      return myProfileDoc().data.gender == 'male' ? 'female' : 'male';
+      return myProfileDoc().data.gender == 'MALE' ? 'FEMALE' : 'MALE';
     }
 
     // --- Entity Validation Blueprints ---
@@ -65,10 +65,11 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
         data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 3 &&
         data.age is int && data.age >= 18 && data.age <= 90 &&
-        (!('gender' in data) || data.gender in ['male', 'female']) &&
+        (!('gender' in data) || data.gender in ['MALE', 'FEMALE']) &&
         (!('onBehalfOf' in data) || data.onBehalfOf in ['self', 'family']) &&
         (!('createdBy' in data) || data.createdBy in ['SELF', 'PARENT', 'GUARDIAN', 'RELATIVE']) &&
         data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
+        (!('state' in data) || (data.state is string && data.state.size() <= 60)) &&
         data.country is string && data.country.size() >= 2 && data.country.size() <= 60 &&
         data.profession is string && data.profession.size() >= 2 && data.profession.size() <= 80 &&
         data.education is string && data.education.size() >= 2 && data.education.size() <= 100 &&
@@ -88,9 +89,11 @@ service cloud.firestore {
         (!('photoPrivacy' in data) || data.photoPrivacy in ['mutual_or_approved', 'all_verified', 'private']) &&
         (!('nationality' in data) || (data.nationality is string && data.nationality.size() <= 80)) &&
         (!('motherTongue' in data) || (data.motherTongue is string && data.motherTongue.size() <= 80)) &&
-        (!('ethnicity' in data) || (data.ethnicity is string && data.ethnicity.size() <= 80)) &&
+        !('ethnicity' in data) &&
         (!('caste' in data) || (data.caste is string && data.caste.size() <= 80)) &&
         (!('role' in data) || data.role in ['member', 'admin']) &&
+        (!('idStatus' in data) || data.idStatus in ['', 'NOT_SUBMITTED', 'PENDING', 'APPROVED', 'REJECTED']) &&
+        (!('idDeferred' in data) || data.idDeferred is bool) &&
         data.active is bool &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -126,13 +129,14 @@ service cloud.firestore {
     function isValidPhotoRequest(data) {
       return data.requesterUid is string && isValidId(data.requesterUid) &&
         data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 60 &&
+        (!('requesterGender' in data) || data.requesterGender in ['', 'MALE', 'FEMALE']) &&
         data.targetUid is string && isValidId(data.targetUid) &&
         data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 60 &&
         data.requesterUid != data.targetUid &&
         data.participantUids is list && data.participantUids.size() == 2 &&
         data.participantUids[0] == data.requesterUid &&
         data.participantUids[1] == data.targetUid &&
-        data.status in ['PENDING', 'ACCEPTED', 'DECLINED'] &&
+        data.status in ['PENDING', 'ACCEPTED', 'DECLINED', 'REVOKED'] &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -166,8 +170,17 @@ service cloud.firestore {
         data.city is string && data.city.size() >= 2 && data.city.size() <= 60 &&
         data.documentType is string && data.documentType.size() >= 3 && data.documentType.size() <= 120 &&
         data.waliContactStatus is string && data.waliContactStatus.size() >= 2 && data.waliContactStatus.size() <= 120 &&
-        data.targetTier in ['GREEN', 'GOLD'] &&
+        data.targetTier in ['BLUE', 'GREEN', 'GOLD'] &&
         data.decision in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        (!('lastFourDigits' in data) || (data.lastFourDigits is string && data.lastFourDigits.size() <= 4)) &&
+        (!('dpdpConsent' in data) || data.dpdpConsent is bool) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 240)) &&
+        (!('hasFrontFile' in data) || data.hasFrontFile is bool) &&
+        (!('hasBackFile' in data) || data.hasBackFile is bool) &&
+        (!('guardianDocSubmitted' in data) || data.guardianDocSubmitted is bool) &&
+        (!('frontDocId' in data) || (data.frontDocId is string && data.frontDocId.size() <= 120)) &&
+        (!('backDocId' in data) || (data.backDocId is string && data.backDocId.size() <= 120)) &&
+        (!('guardianDocId' in data) || (data.guardianDocId is string && data.guardianDocId.size() <= 120)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -214,6 +227,17 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidProfileView(data) {
+      return data.viewerUid is string && isValidId(data.viewerUid) &&
+        data.viewedUid is string && isValidId(data.viewedUid) &&
+        data.viewerUid != data.viewedUid &&
+        data.viewerName is string && data.viewerName.size() >= 1 && data.viewerName.size() <= 60 &&
+        data.viewerCity is string && data.viewerCity.size() >= 1 && data.viewerCity.size() <= 60 &&
+        data.viewerGender in ['MALE', 'FEMALE'] &&
+        data.viewerTier in ['BLUE', 'GREEN', 'GOLD'] &&
+        isValidTimestamp(data.viewedAt);
+    }
+
     // --- 1. Public-Safe Directory Profiles (Zero PII, Opposite-Gender Server Enforcement) ---
     match /profiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (
@@ -239,7 +263,8 @@ service cloud.firestore {
             incoming().tier == 'BLUE' &&
             incoming().trustScore == 75 &&
             incoming().waliActive == false &&
-            (!('role' in incoming()) || incoming().role == 'member')
+            (!('role' in incoming()) || incoming().role == 'member') &&
+            (!('idStatus' in incoming()) || incoming().idStatus in ['', 'NOT_SUBMITTED', 'PENDING'])
           ) || isAdmin()
         ) &&
         isValidPublicProfile(incoming());
@@ -248,18 +273,20 @@ service cloud.firestore {
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         (
-          // Action 1: Owner edits personal/family/photo details (cannot alter tier, trustScore, waliActive, or role)
+          // Action 1: Owner edits personal/family/photo details (cannot alter tier, trustScore, waliActive, or role; can only set idStatus to NOT_SUBMITTED or PENDING)
           (
             isOwner(userId) &&
             !incoming().diff(existing()).affectedKeys().hasAny([
               'ownerId', 'tier', 'trustScore', 'waliActive', 'role', 'createdAt'
-            ])
+            ]) &&
+            (!('idStatus' in incoming().diff(existing()).affectedKeys()) || incoming().idStatus in ['NOT_SUBMITTED', 'PENDING'])
           ) ||
-          // Action 2: Admin updates verification tier, trustScore, waliActive, or legacy migration fields
+          // Action 2: Admin updates verification tier, trustScore, waliActive, idStatus, idDeferred, or legacy migration fields
           (
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'tier', 'trustScore', 'waliActive', 'membershipTier', 'prayerHabit', 'createdBy', 'active', 'updatedAt'
+              'tier', 'trustScore', 'waliActive', 'idStatus', 'idDeferred', 'membershipTier', 'prayerHabit', 'createdBy',
+              'gender', 'state', 'motherTongue', 'ethnicity', 'active', 'updatedAt'
             ])
           )
         ) &&
@@ -467,10 +494,14 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'memberName', 'city', 'documentType',
-          'waliContactStatus', 'targetTier', 'decision', 'createdAt', 'updatedAt'
+          'waliContactStatus', 'targetTier', 'decision',
+          'lastFourDigits', 'dpdpConsent', 'hasFrontFile', 'hasBackFile',
+          'guardianDocSubmitted', 'frontDocId', 'backDocId', 'guardianDocId',
+          'createdAt', 'updatedAt'
         ]) &&
         incoming().userId == request.auth.uid &&
-        incoming().decision == 'PENDING';
+        incoming().decision == 'PENDING' &&
+        (!('frontDocId' in incoming()) || incoming().dpdpConsent == true);
 
       allow update: if isAdmin() && isValidId(requestId) &&
         isValidVerificationRequest(incoming()) &&
@@ -478,9 +509,60 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().decision in ['APPROVED', 'REJECTED'] &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['decision', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['decision', 'rejectionReason', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    // --- 6b. Private Admin-Only Government ID Vault (DPDP Act 2023) ---
+    match /privateIdDocuments/{docId} {
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() && isValidId(docId) &&
+        incoming().keys().hasAll([
+          'ownerUid', 'docType', 'side', 'fileName', 'mimeType',
+          'lastFourDigits', 'encodedDataUri', 'sizeBytes', 'dpdpConsent', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerUid', 'docType', 'side', 'fileName', 'mimeType',
+          'lastFourDigits', 'encodedDataUri', 'sizeBytes', 'dpdpConsent', 'createdAt'
+        ]) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().docType in ['Aadhaar', 'Passport', 'Voter ID', 'Driving Licence', 'PAN', 'Guardian ID'] &&
+        incoming().side in ['front', 'back'] &&
+        incoming().fileName is string && incoming().fileName.size() >= 1 && incoming().fileName.size() <= 80 &&
+        incoming().mimeType in ['image/jpeg', 'image/png', 'application/pdf'] &&
+        incoming().lastFourDigits is string && incoming().lastFourDigits.size() <= 4 &&
+        incoming().encodedDataUri is string && incoming().encodedDataUri.size() >= 16 && incoming().encodedDataUri.size() <= 900000 &&
+        incoming().sizeBytes is int && incoming().sizeBytes >= 1 && incoming().sizeBytes <= 5242880 &&
+        incoming().dpdpConsent == true &&
+        isValidTimestamp(incoming().createdAt);
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // --- 6c. Immutable Audit Log for Private ID Views ---
+    match /idAccessAuditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() && isValidId(logId) &&
+        incoming().keys().hasAll([
+          'adminUid', 'requestId', 'targetUid', 'docId', 'docType', 'viewedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'adminUid', 'requestId', 'targetUid', 'docId', 'docType', 'viewedAt'
+        ]) &&
+        incoming().adminUid == request.auth.uid &&
+        isValidId(incoming().requestId) &&
+        isValidId(incoming().targetUid) &&
+        isValidId(incoming().docId) &&
+        incoming().docType is string && incoming().docType.size() >= 1 && incoming().docType.size() <= 60 &&
+        isValidTimestamp(incoming().viewedAt);
+
+      allow update, delete: if false;
     }
 
     // --- 7. Member Safety & Etiquette Moderation Reports ---
@@ -565,7 +647,7 @@ service cloud.firestore {
           'participantUids', 'status', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'requesterUid', 'requesterName', 'targetUid', 'targetName',
+          'requesterUid', 'requesterName', 'requesterGender', 'targetUid', 'targetName',
           'participantUids', 'status', 'createdAt', 'updatedAt'
         ]) &&
         incoming().requesterUid == request.auth.uid &&
@@ -581,9 +663,11 @@ service cloud.firestore {
           isAdmin() ||
           (
             request.auth.uid == existing().targetUid &&
-            existing().status == 'PENDING' &&
-            incoming().status in ['ACCEPTED', 'DECLINED'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            (
+              (existing().status == 'PENDING' && incoming().status in ['ACCEPTED', 'DECLINED']) ||
+              (existing().status == 'ACCEPTED' && incoming().status == 'REVOKED')
+            )
           )
         );
 
@@ -642,6 +726,41 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() && isValidId(leadId);
+    }
+
+    // --- 12. Profile Views ("Who Viewed Me" with Opposite-Gender Server Enforcement) ---
+    match /profileViews/{viewId} {
+      allow get: if isSignedIn() && isValidId(viewId) && (
+        isAdmin() ||
+        existing().viewerUid == request.auth.uid ||
+        (
+          existing().viewedUid == request.auth.uid &&
+          (!hasGenderedProfile() || existing().viewerGender == requiredDiscoverGender())
+        )
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().viewerUid == request.auth.uid ||
+        (
+          existing().viewedUid == request.auth.uid &&
+          (!hasGenderedProfile() || existing().viewerGender == requiredDiscoverGender())
+        )
+      );
+
+      allow create, update: if isSignedIn() && isValidId(viewId) &&
+        incoming().keys().hasAll([
+          'viewerUid', 'viewedUid', 'viewerName', 'viewerCity',
+          'viewerGender', 'viewerTier', 'viewedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'viewerUid', 'viewedUid', 'viewerName', 'viewerCity',
+          'viewerGender', 'viewerTier', 'viewedAt'
+        ]) &&
+        incoming().viewerUid == request.auth.uid &&
+        (!hasGenderedProfile() || incoming().viewerGender == myProfileDoc().data.gender) &&
+        isValidProfileView(incoming());
+
+      allow delete: if isAdmin() && isValidId(viewId);
     }
   }
 }

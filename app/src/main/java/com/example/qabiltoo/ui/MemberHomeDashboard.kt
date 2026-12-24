@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.qabiltoo.ProfileGender
 import com.example.qabiltoo.QabiltooUiState
 import com.example.ui.theme.QabiltooEmerald
 import com.example.ui.theme.QabiltooEmeraldDeep
@@ -126,38 +128,47 @@ fun MemberHomeDashboard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         QabiltooBrandWordmark(dark = true, fontSize = 20.sp)
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onOpenPricing)
-                                .testTag("home_plan_pill"),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Surface(
-                                color = QabiltooGold.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, QabiltooGold.copy(alpha = 0.7f)),
-                                shape = RoundedCornerShape(999.dp),
+                            ThemeModeToggleButton(
+                                onDarkBackdrop = true,
+                                testTag = "dashboard_theme_mode_toggle",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(onClick = onOpenPricing)
+                                    .testTag("home_plan_pill"),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                Surface(
+                                    color = QabiltooGold.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, QabiltooGold.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(999.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.WorkspacePremium,
-                                        contentDescription = null,
-                                        tint = QabiltooGold,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = activePlanLabel.substringBefore(" ("),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.WorkspacePremium,
+                                            contentDescription = null,
+                                            tint = QabiltooGold,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = activePlanLabel.substringBefore(" ("),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -203,7 +214,15 @@ fun MemberHomeDashboard(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    VerificationBadgeChip(tier = myProfile.tier)
+                                    if (myProfile.hasApprovedId) {
+                                        VerificationBadgeChip(tier = myProfile.tier)
+                                    } else {
+                                        IdPendingBadgeChip(
+                                            idStatus = myProfile.idStatus,
+                                            idDeferred = myProfile.idDeferred,
+                                            darkSurface = true,
+                                        )
+                                    }
                                     ProfileManagementBadge(createdBy = myProfile.createdBy, darkSurface = true)
                                 }
                             }
@@ -213,9 +232,53 @@ fun MemberHomeDashboard(
             }
         }
 
-        // 1b. Interactive 3D Nikah Rings Showcase
-        item {
-            Home3DShowcaseCard(onExploreClick = onNavigateDiscover)
+        // Reminder banner for members who deferred or have not yet received ID approval
+        if (myProfile != null && myProfile.needsIdReminder) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_id_reminder_banner"),
+                    colors = CardDefaults.cardColors(containerColor = QabiltooGold.copy(alpha = 0.16f)),
+                    border = BorderStroke(1.dp, QabiltooGold.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IdPendingBadgeChip(
+                                idStatus = myProfile.idStatus,
+                                idDeferred = myProfile.idDeferred,
+                                darkSurface = false,
+                            )
+                            Text(
+                                text = "Upload your ID to get a Verified badge and more trust",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Button(
+                            onClick = onOpenProfileEditor,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = QabiltooEmerald,
+                                contentColor = Color.White,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("home_upload_id_reminder_button"),
+                        ) {
+                            Text("Upload ID", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
         }
 
         // Only if profile has not been completed yet, show a subtle optional completion bar (never replaces the 4 main options)
@@ -275,7 +338,7 @@ fun MemberHomeDashboard(
                         title = "Discover",
                         subtitle = "Explore new & suitable profiles",
                         icon = Icons.Filled.Explore,
-                        accentColor = QabiltooEmerald,
+                        accentColor = MaterialTheme.colorScheme.primary,
                         badgeCount = 0,
                         onClick = onNavigateDiscover,
                         modifier = Modifier
@@ -343,8 +406,8 @@ fun MemberHomeDashboard(
                             )
                             Text(
                                 text = when (uiState.enforcedDiscoverGender) {
-                                    "female" -> "Verified Brides matched for you"
-                                    "male" -> "Verified Grooms matched for you"
+                                    ProfileGender.FEMALE.name -> "Verified Brides matched for you"
+                                    ProfileGender.MALE.name -> "Verified Grooms matched for you"
                                     else -> "Verified profiles selected for your family"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -412,11 +475,71 @@ fun MemberHomeDashboard(
                                     Text(
                                         text = "${member.sect} · ${member.height}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = QabiltooEmerald,
+                                        color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    ProfileManagementBadge(createdBy = member.createdBy)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        GenderRoleBadge(genderEnum = member.genderEnum)
+                                        ProfileManagementBadge(createdBy = member.createdBy)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2c. Opposite-Gender Profile Viewers ("Who Viewed Me")
+        if (uiState.visibleProfileViewers.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_who_viewed_me_card"),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, QabiltooGold.copy(alpha = 0.45f)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Filled.Visibility, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Recent Profile Views (${uiState.visibleProfileViewers.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(uiState.visibleProfileViewers.take(6), key = { it.id }) { viewer ->
+                                Surface(
+                                    onClick = { onOpenProfile(viewer.viewerUid) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        GenderRoleBadge(genderEnum = ProfileGender.fromRaw(viewer.viewerGender))
+                                        Text(
+                                            text = "${viewer.viewerName} • ${viewer.viewerCity}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
                                 }
                             }
                         }

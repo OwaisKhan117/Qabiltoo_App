@@ -30,14 +30,14 @@ object WorldLocationData {
     )
 
     val PHOTO_PRIVACY_OPTIONS: List<Pair<String, String>> = listOf(
-        "mutual_or_approved" to "Blurred until Mutual Match or Photo Request Accepted",
-        "all_verified" to "Visible to All Verified Members",
-        "private" to "Private (Unlock only when I accept Photo Request)",
+        "all_verified" to "Public — Visible to logged-in members of the opposite gender",
+        "private" to "Locked — Blurred until I approve a Photo Request",
     )
 
-    fun photoPrivacyLabel(code: String): String =
-        PHOTO_PRIVACY_OPTIONS.firstOrNull { it.first == code }?.second
-            ?: PHOTO_PRIVACY_OPTIONS.first().second
+    fun photoPrivacyLabel(code: String): String = when (code) {
+        "all_verified", "public" -> PHOTO_PRIVACY_OPTIONS[0].second
+        else -> PHOTO_PRIVACY_OPTIONS[1].second
+    }
 
     fun openDialer(context: Context, rawPhone: String) {
         val cleaned = rawPhone.filter { it.isDigit() || it == '+' }
@@ -95,6 +95,9 @@ object WorldLocationData {
                 "Sikkim" to listOf("Gangtok", "Namchi"),
                 "Arunachal Pradesh" to listOf("Itanagar", "Naharlagun"),
                 "Mizoram" to listOf("Aizawl", "Lunglei"),
+                "Andaman & Nicobar Islands" to listOf("Sri Vijaya Puram (Port Blair)", "Diglipur"),
+                "Dadra & Nagar Haveli and Daman & Diu" to listOf("Daman", "Silvassa", "Diu"),
+                "Lakshadweep" to listOf("Kavaratti", "Agatti"),
             ),
         ),
         CountryLocation(
@@ -936,31 +939,111 @@ object WorldLocationData {
         "Other",
     )
 
+    const val OUTSIDE_INDIA_STATE = "Outside India (NRI / Gulf / Abroad)"
+
+    val INDIA_STATES_AND_UTS: List<String> = listOf(
+        "Andhra Pradesh",
+        "Arunachal Pradesh",
+        "Assam",
+        "Bihar",
+        "Chhattisgarh",
+        "Goa",
+        "Gujarat",
+        "Haryana",
+        "Himachal Pradesh",
+        "Jharkhand",
+        "Karnataka",
+        "Kerala",
+        "Madhya Pradesh",
+        "Maharashtra",
+        "Manipur",
+        "Meghalaya",
+        "Mizoram",
+        "Nagaland",
+        "Odisha",
+        "Punjab",
+        "Rajasthan",
+        "Sikkim",
+        "Tamil Nadu",
+        "Telangana",
+        "Tripura",
+        "Uttar Pradesh",
+        "Uttarakhand",
+        "West Bengal",
+        // 8 Union Territories
+        "Andaman & Nicobar Islands",
+        "Chandigarh",
+        "Dadra & Nagar Haveli and Daman & Diu",
+        "Delhi (NCT)",
+        "Jammu & Kashmir",
+        "Ladakh",
+        "Lakshadweep",
+        "Puducherry",
+    )
+
+    val REGION_STATE_OPTIONS: List<String> = INDIA_STATES_AND_UTS + OUTSIDE_INDIA_STATE
+
+    fun isOutsideIndiaState(rawState: String?): Boolean {
+        val norm = rawState?.trim().orEmpty()
+        return norm.equals(OUTSIDE_INDIA_STATE, ignoreCase = true) ||
+            norm.startsWith("Outside India", ignoreCase = true) ||
+            norm.startsWith("International", ignoreCase = true)
+    }
+
+    fun normalizeRegionState(rawState: String?, country: String?): String {
+        val trimmed = rawState?.trim().orEmpty()
+        if (!country.isNullOrBlank() && !country.equals("India", ignoreCase = true)) {
+            return OUTSIDE_INDIA_STATE
+        }
+        if (isOutsideIndiaState(trimmed)) return OUTSIDE_INDIA_STATE
+        if (trimmed.equals("Delhi", ignoreCase = true) || trimmed.equals("New Delhi", ignoreCase = true)) {
+            return "Delhi (NCT)"
+        }
+        return INDIA_STATES_AND_UTS.firstOrNull { it.equals(trimmed, ignoreCase = true) } ?: trimmed
+    }
+
     val MOTHER_TONGUE_OPTIONS: List<String> = listOf(
         "Urdu",
         "Hindi",
-        "Dakhni",
-        "Arabic",
-        "English",
-        "Gujarati",
+        "Telugu",
         "Tamil",
-        "Bengali",
-        "Marathi",
         "Malayalam",
+        "Kannada",
+        "Bengali",
+        "Gujarati",
+        "Marathi",
         "Punjabi",
+        "Kashmiri",
+        "Konkani",
+        "Odia",
+        "Assamese",
+        "English",
         "Other",
     )
 
-    val ETHNICITY_OPTIONS: List<String> = listOf(
-        "North Indian / South Asian",
-        "South Indian / Deccani",
-        "Gujarati",
-        "Bengali",
-        "British Asian",
-        "South Asian / NRI",
-        "Arab",
-        "Other",
-    )
+    fun normalizeMotherTongue(raw: String?, city: String? = null, state: String? = null): String {
+        val cleaned = raw?.trim().orEmpty()
+        if (cleaned.equals("Dakhni", ignoreCase = true) || cleaned.equals("Deccani", ignoreCase = true)) {
+            return "Urdu"
+        }
+        if (cleaned.equals("Arabic", ignoreCase = true)) {
+            return "Urdu"
+        }
+        MOTHER_TONGUE_OPTIONS.firstOrNull { it.equals(cleaned, ignoreCase = true) }?.let { return it }
+        return when {
+            city.equals("Kolkata", ignoreCase = true) || state.equals("West Bengal", ignoreCase = true) -> "Bengali"
+            city.equals("Chennai", ignoreCase = true) || state.equals("Tamil Nadu", ignoreCase = true) -> "Tamil"
+            city.equals("Ahmedabad", ignoreCase = true) || state.equals("Gujarat", ignoreCase = true) -> "Gujarati"
+            city.equals("Kochi", ignoreCase = true) || state.equals("Kerala", ignoreCase = true) -> "Malayalam"
+            state.equals("Maharashtra", ignoreCase = true) && city.equals("Pune", ignoreCase = true) -> "Marathi"
+            state.equals("Jammu & Kashmir", ignoreCase = true) -> "Kashmiri"
+            state.equals("Odisha", ignoreCase = true) -> "Odia"
+            state.equals("Assam", ignoreCase = true) -> "Assamese"
+            state.equals("Goa", ignoreCase = true) -> "Konkani"
+            state.equals("Punjab", ignoreCase = true) -> "Punjabi"
+            else -> if (cleaned.isNotBlank()) "Other" else "Urdu"
+        }
+    }
 
     val CASTE_OPTIONS: List<String> = listOf(
         "Siddiqui",

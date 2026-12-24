@@ -32,14 +32,17 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Diversity3
+import androidx.compose.material.icons.filled.Female
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Male
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
@@ -98,6 +101,7 @@ import com.example.R
 import com.example.qabiltoo.CountryLocation
 import com.example.qabiltoo.MemberProfile
 import com.example.qabiltoo.ProfileCreatedBy
+import com.example.qabiltoo.ProfileGender
 import com.example.qabiltoo.VerificationTier
 import com.example.qabiltoo.WorldLocationData
 import com.example.qabiltoo.data.PhotoEncodingHelper
@@ -151,14 +155,21 @@ fun QabiltooBrandWordmark(
             softWrap = false,
             overflow = TextOverflow.Visible,
         )
-        Image(
-            painter = painterResource(id = R.drawable.ic_qabiltoo_rings_mark),
-            contentDescription = stringResource(R.string.cd_brand_mark),
-            contentScale = ContentScale.Fit,
+        Box(
             modifier = Modifier
                 .size(ringsHeight)
+                .clip(CircleShape)
+                .background(Color.White)
                 .padding(2.dp),
-        )
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_qabiltoo_rings_logo),
+                contentDescription = stringResource(R.string.cd_brand_mark),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 
@@ -243,6 +254,73 @@ fun ProfileManagementBadge(
     }
 }
 
+@Composable
+fun GenderRoleBadge(
+    genderEnum: ProfileGender?,
+    darkSurface: Boolean = false,
+    showRolePrefix: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val label = when {
+        genderEnum == null -> "Gender Missing"
+        showRolePrefix -> "${genderEnum.badgeLabel} · ${genderEnum.detailLabel}"
+        else -> genderEnum.detailLabel
+    }
+    val icon = when (genderEnum) {
+        ProfileGender.FEMALE -> Icons.Filled.Female
+        ProfileGender.MALE -> Icons.Filled.Male
+        null -> Icons.Filled.Warning
+    }
+    val bg = when {
+        genderEnum == null -> MaterialTheme.colorScheme.errorContainer.copy(alpha = if (darkSurface) 0.85f else 0.9f)
+        darkSurface && genderEnum == ProfileGender.FEMALE -> Color(0xFF9D174D).copy(alpha = 0.42f)
+        darkSurface && genderEnum == ProfileGender.MALE -> Color(0xFF0F766E).copy(alpha = 0.45f)
+        genderEnum == ProfileGender.FEMALE -> Color(0xFFFDF2F8)
+        else -> Color(0xFFECFEFF)
+    }
+    val fg = when {
+        genderEnum == null -> MaterialTheme.colorScheme.onErrorContainer
+        darkSurface -> Color.White
+        genderEnum == ProfileGender.FEMALE -> Color(0xFF9D174D)
+        else -> QabiltooEmeraldDeep
+    }
+    val borderColor = when {
+        genderEnum == null -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+        darkSurface -> Color.White.copy(alpha = 0.3f)
+        genderEnum == ProfileGender.FEMALE -> Color(0xFFF472B6).copy(alpha = 0.45f)
+        else -> QabiltooEmerald.copy(alpha = 0.35f)
+    }
+
+    Surface(
+        modifier = modifier.testTag("gender_badge_${genderEnum?.name?.lowercase() ?: "missing"}"),
+        color = bg,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = fg,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = fg,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 /**
  * Optimized Islamic geometric pattern using drawWithCache so star paths and center dots
  * are built once per container size instead of allocating dozens of Path objects every frame.
@@ -320,6 +398,61 @@ fun VerificationBadgeChip(
             )
             Text(
                 text = tier.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = fg,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun IdPendingBadgeChip(
+    idStatus: String,
+    darkSurface: Boolean = false,
+    idDeferred: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val isPendingOrNotSubmitted = idDeferred ||
+        idStatus == "PENDING" ||
+        idStatus == "NOT_SUBMITTED"
+    val isRejected = idStatus == "REJECTED"
+    if (!isPendingOrNotSubmitted && !isRejected) return
+    val label = if (isRejected) "ID Rejected" else "ID Pending"
+    val bg = when {
+        isRejected && darkSurface -> Color(0xFF991B1B).copy(alpha = 0.78f)
+        isRejected -> MaterialTheme.colorScheme.errorContainer
+        darkSurface -> Color(0xFF92400E).copy(alpha = 0.78f)
+        else -> TierGoldBg
+    }
+    val fg = when {
+        darkSurface -> Color.White
+        isRejected -> MaterialTheme.colorScheme.onErrorContainer
+        else -> TierGoldFg
+    }
+    val border = if (darkSurface) Color.White.copy(alpha = 0.35f) else fg.copy(alpha = 0.28f)
+    Surface(
+        modifier = modifier.testTag("id_status_badge_${if (isRejected) "rejected" else "pending"}"),
+        color = bg,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, border),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = if (isRejected) Icons.Filled.Warning else Icons.Filled.Shield,
+                contentDescription = label,
+                tint = fg,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = fg,
                 fontWeight = FontWeight.SemiBold,

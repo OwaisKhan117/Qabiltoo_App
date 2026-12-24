@@ -3,7 +3,9 @@ package com.example.qabiltoo.ai
 import android.util.Log
 import com.example.qabiltoo.AdvancedFilterState
 import com.example.qabiltoo.MemberProfile
+import com.example.qabiltoo.ProfileGender
 import com.example.qabiltoo.QabiltooSeedMembers
+import com.example.qabiltoo.WorldLocationData
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -59,9 +61,10 @@ data class AiExtractedFilters(
             ageMax < 75
 
     fun summaryLabels(): List<String> = buildList {
-        when (gender) {
-            "female" -> add("Brides")
-            "male" -> add("Grooms")
+        when (ProfileGender.fromRaw(gender)) {
+            ProfileGender.FEMALE -> add("Brides")
+            ProfileGender.MALE -> add("Grooms")
+            null -> Unit
         }
         if (maslak != "all") add(maslak)
         if (sect != "all") add(sect)
@@ -91,12 +94,13 @@ data class AiExtractedFilters(
             normalizeState(state)
         }
         val normalizedCountry = normalizeCountry(country)
+        val parsedGender = when (gender.lowercase()) {
+            "female", "bride", "brides", "woman", "sister" -> ProfileGender.FEMALE.name
+            "male", "groom", "grooms", "man", "brother" -> ProfileGender.MALE.name
+            else -> "all"
+        }
         return existing.copy(
-            gender = when (gender.lowercase()) {
-                "female", "bride", "brides", "woman", "sister" -> "female"
-                "male", "groom", "grooms", "man", "brother" -> "male"
-                else -> "all"
-            },
+            gender = parsedGender,
             country = normalizedCountry,
             city = normalizedCity,
             state = inferredState,
@@ -185,8 +189,8 @@ class MatchmakerAiService {
 
                 Your job:
                 1. Carefully analyze both the signed-in member's own profile (age, city, country, sect, maslak, education, partner preferences, family details) AND the live Member Directory provided in the prompt.
-                2. Understand conversational partner requirements across city, state, country, maslak, sect, religious practice, profession, education, age range, marital status, hijab/namaz, relocation willingness, family background (father's occupation, siblings), verification tier, and Wali involvement.
-                3. If the signed-in member's own gender is known ("male" or "female") and they did not explicitly request a gender, always recommend opposite-gender profiles for nikah compatibility. If they explicitly ask for "bride"/"sister" or "groom"/"brother", honor that.
+                2. Understand conversational partner requirements across city, state, country, mother tongue, maslak, sect, religious practice, profession, education, age range, marital status, hijab/namaz, relocation willingness, family background (father's occupation, siblings), verification tier, and Wali involvement.
+                3. If the signed-in member's own gender is known ("MALE" or "FEMALE"), ALWAYS recommend strictly opposite-gender profiles ("FEMALE" for a MALE member, "MALE" for a FEMALE member) for nikah compatibility. Never recommend same-gender profiles to a signed-in member.
                 4. Recommend up to 4 real profiles strictly using exact `id` values from the Member Directory, with an honest `compatibilityScore` (65 to 99) and a clear 1-sentence `matchReason` citing specific matching points (including family background or preferences when relevant). NEVER invent profile IDs.
                 5. If no member matches every single criterion strictly, explain warmly what is closest, recommend the strongest nearby or open-to-relocate matches, and suggest confirming finer details during family/Wali introduction.
                 6. Provide 3 to 5 short, tappable `suggestedKeywords` (2 to 6 words each) so the member can refine preferences or ask for more Rishtas effortlessly.
@@ -220,7 +224,7 @@ class MatchmakerAiService {
                 ),
                 "extractedFilters" to Schema.obj(
                     properties = mapOf(
-                        "gender" to Schema.string(description = "'female', 'male', or 'all'"),
+                        "gender" to Schema.string(description = "'FEMALE', 'MALE', or 'all'"),
                         "country" to Schema.string(description = "Requested country name like 'India', 'United Arab Emirates', or 'all'"),
                         "city" to Schema.string(description = "Requested city name, or 'all'"),
                         "state" to Schema.string(description = "Requested state name, or 'all'"),
@@ -289,13 +293,14 @@ class MatchmakerAiService {
         directoryProfiles: List<MemberProfile>,
         recentHistory: List<AssistantTurnHistory>,
     ): Result<MatchmakerAiResponse> = withContext(Dispatchers.Default) {
+        val eligibleDirectory = filterOppositeGenderDirectory(myProfile, directoryProfiles)
         val prompt = buildMatchmakerPrompt(
             userKeywords = userKeywords,
             myProfile = myProfile,
-            directoryProfiles = directoryProfiles,
+            directoryProfiles = eligibleDirectory,
             recentHistory = recentHistory,
         )
-        val validIds = directoryProfiles.mapTo(HashSet(directoryProfiles.size)) { it.id }
+        val validIds = eligibleDirectory.mapTo(HashSet(eligibleDirectory.size)) { it.id }
 
         try {
             val rawJson = streamWithFailover(prompt)
@@ -384,17 +389,30 @@ class MatchmakerAiService {
             return false
         }
 
+        internal fun filterOppositeGenderDirectory(
+            myProfile: MemberProfile?,
+            directoryProfiles: List<MemberProfile>,
+        ): List<MemberProfile> {
+            val myGender = myProfile?.genderEnum ?: return directoryProfiles
+            val required = myGender.opposite
+            return directoryProfiles.filter {
+                it.id != myProfile.id && it.role != "admin" && it.genderEnum == required
+            }
+        }
+
         internal fun buildMatchmakerPrompt(
             userKeywords: String,
             myProfile: MemberProfile?,
             directoryProfiles: List<MemberProfile>,
             recentHistory: List<AssistantTurnHistory>,
         ): String = buildString {
+            val filteredDirectory = filterOppositeGenderDirectory(myProfile, directoryProfiles)
             appendLine("=== SIGNED-IN MEMBER CONTEXT ===")
             if (myProfile != null) {
+                val genderLabel = myProfile.genderEnum?.name ?: myProfile.gender
                 appendLine(
-                    "Name: ${myProfile.displayName} | Gender: ${myProfile.gender} | Age: ${myProfile.age} | " +
-                        "City: ${myProfile.city}, ${myProfile.state}, ${myProfile.country} | Sect: ${myProfile.sect} | " +
+                    "Name: ${myProfile.displayName} | Gender: $genderLabel | Age: ${myProfile.age} | " +
+                        "City: ${myProfile.city}, ${myProfile.state}, ${myProfile.country} | MotherTongue: ${myProfile.motherTongue} | Sect: ${myProfile.sect} | " +
                         "Maslak: ${myProfile.maslak.ifBlank { "Unspecified" }} | " +
                         "Marital: ${myProfile.maritalStatus} | Profession: ${myProfile.profession} | " +
                         "Education: ${myProfile.education} | PartnerPref: ${myProfile.partnerPreference.take(120)}",
@@ -404,19 +422,13 @@ class MatchmakerAiService {
             }
 
             appendLine()
-            val prioritizedDirectory = if (myProfile != null && (myProfile.gender == "male" || myProfile.gender == "female")) {
-                val (opposite, same) = directoryProfiles.partition { it.gender != myProfile.gender }
-                opposite + same
-            } else {
-                directoryProfiles
-            }
-            appendLine("=== LIVE QABILTOO MEMBER DIRECTORY (${directoryProfiles.size} MEMBERS) ===")
-            prioritizedDirectory.take(40).forEach { p ->
+            appendLine("=== LIVE QABILTOO MEMBER DIRECTORY (${filteredDirectory.size} MEMBERS) ===")
+            filteredDirectory.take(40).forEach { p ->
                 val maslakDisplay = p.maslak.ifBlank { p.maslakOther.ifBlank { "Unspecified" } }
                 val fatherOcc = p.resolvedFatherOccupation.ifBlank { "Unspecified" }
                 appendLine(
-                    "id=${p.id} | name=${p.displayName} | age=${p.age} | gender=${p.gender} | " +
-                        "city=${p.city} | state=${p.state} | country=${p.country} | " +
+                    "id=${p.id} | name=${p.displayName} | age=${p.age} | gender=${p.genderEnum?.name ?: p.gender} | " +
+                        "city=${p.city} | state=${p.state} | country=${p.country} | motherTongue=${p.motherTongue} | " +
                         "sect=${p.sect} | maslak=$maslakDisplay | level=${p.religiousLevel} | " +
                         "prayer=${p.prayerHabit} | quran=${p.quranLevel} | hijabBeard=${p.hijabBeard} | " +
                         "marital=${p.maritalStatus} | profession=${p.profession} | edu=${p.education} | " +

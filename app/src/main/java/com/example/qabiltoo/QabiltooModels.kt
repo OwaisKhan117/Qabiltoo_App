@@ -102,6 +102,29 @@ enum class PhotoRequestStatus(val label: String) {
     PENDING("Photo Requested"),
     ACCEPTED("Photos Unlocked"),
     DECLINED("Declined"),
+    REVOKED("Access Revoked"),
+}
+
+enum class ProfileGender(
+    val badgeLabel: String,
+    val detailLabel: String,
+) {
+    MALE(badgeLabel = "Groom", detailLabel = "Male"),
+    FEMALE(badgeLabel = "Bride", detailLabel = "Female");
+
+    val opposite: ProfileGender
+        get() = if (this == MALE) FEMALE else MALE
+
+    companion object {
+        fun fromRaw(raw: String?): ProfileGender? {
+            val normalized = raw?.trim()?.lowercase().orEmpty()
+            return when (normalized) {
+                "male", "m", "groom" -> MALE
+                "female", "f", "bride" -> FEMALE
+                else -> null
+            }
+        }
+    }
 }
 
 enum class DiscoverFilter(val label: String) {
@@ -130,7 +153,6 @@ data class AdvancedFilterState(
     val maritalStatus: String = "all",
     val nationality: String = "all",
     val motherTongue: String = "all",
-    val ethnicity: String = "all",
     val caste: String = "all",
     val sect: String = "all",
     val maslak: String = "all",
@@ -154,7 +176,6 @@ data class AdvancedFilterState(
             if (maritalStatus != "all") count++
             if (nationality != "all") count++
             if (motherTongue != "all") count++
-            if (ethnicity != "all") count++
             if (caste != "all") count++
             if (sect != "all") count++
             if (maslak != "all") count++
@@ -198,7 +219,7 @@ data class MemberProfile(
     val displayName: String,
     val initials: String,
     val age: Int,
-    val gender: String = "female",
+    val gender: String = ProfileGender.FEMALE.name,
     val height: String = "5 ft 6 in",
     val maritalStatus: String = "Never Married",
     val onBehalfOf: String = "self",
@@ -249,10 +270,29 @@ data class MemberProfile(
     val createdAtMillis: Long = 0L,
     val nationality: String = "Indian",
     val motherTongue: String = "Urdu",
-    val ethnicity: String = "North Indian / South Asian",
     val caste: String = "",
+    val idStatus: String = "NOT_SUBMITTED",
+    val idDeferred: Boolean = false,
     val createdBy: ProfileCreatedBy = ProfileCreatedBy.fromRaw(null, onBehalfOf, waliRelation),
 ) {
+    val hasApprovedId: Boolean
+        get() = idStatus.equals("APPROVED", ignoreCase = true)
+
+    val needsIdReminder: Boolean
+        get() = idDeferred ||
+            idStatus.isBlank() ||
+            idStatus.equals("NOT_SUBMITTED", ignoreCase = true) ||
+            idStatus.equals("REJECTED", ignoreCase = true)
+
+    val genderEnum: ProfileGender?
+        get() = ProfileGender.fromRaw(gender)
+
+    val genderBadgeLabel: String
+        get() = genderEnum?.badgeLabel ?: "Member"
+
+    val genderDetailLabel: String
+        get() = genderEnum?.detailLabel ?: "Not specified"
+
     val heightCm: Int
         get() = WorldLocationData.parseHeightToCm(height)
 
@@ -290,9 +330,36 @@ data class PhotoRequestItem(
     val incoming: Boolean,
     val status: PhotoRequestStatus,
     val createdAt: String,
+    val updatedAtMs: Long = 0L,
+    val requesterGender: String = "",
 ) {
     val otherProfileId: String get() = if (incoming) requesterUid else targetUid
     val otherName: String get() = if (incoming) requesterName else targetName
+
+    fun isInDeclineCooldown(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (status != PhotoRequestStatus.DECLINED || updatedAtMs <= 0L) return false
+        return (nowMs - updatedAtMs) < DECLINE_COOLDOWN_MS
+    }
+
+    fun daysUntilReRequest(nowMs: Long = System.currentTimeMillis()): Int {
+        if (!isInDeclineCooldown(nowMs)) return 0
+        val remainingMs = DECLINE_COOLDOWN_MS - (nowMs - updatedAtMs)
+        return ((remainingMs + 86_399_999L) / 86_400_000L).toInt().coerceAtLeast(1)
+    }
+
+    fun respectfulRequestNotification(resolvedGender: ProfileGender?): String {
+        val honorific = when (resolvedGender ?: ProfileGender.fromRaw(requesterGender)) {
+            ProfileGender.FEMALE -> "Sister"
+            ProfileGender.MALE -> "Brother"
+            null -> "Member"
+        }
+        return "$honorific $requesterName has requested to view your photos."
+    }
+
+    companion object {
+        const val DECLINE_COOLDOWN_MS: Long = 7L * 24L * 60L * 60L * 1000L
+        const val MAX_DAILY_PHOTO_REQUESTS: Int = 20
+    }
 }
 
 data class ChatMessage(
@@ -314,6 +381,15 @@ data class VerificationQueueItem(
     val submittedAt: String,
     val targetTier: VerificationTier,
     val decision: VerificationDecision = VerificationDecision.PENDING,
+    val lastFourDigits: String = "",
+    val dpdpConsent: Boolean = false,
+    val rejectionReason: String = "",
+    val hasFrontFile: Boolean = false,
+    val hasBackFile: Boolean = false,
+    val guardianDocSubmitted: Boolean = false,
+    val frontDocId: String = "",
+    val backDocId: String = "",
+    val guardianDocId: String = "",
 )
 
 data class ModerationReportItem(
@@ -402,6 +478,16 @@ data class MemberCrmRecord(
     val interactionLogs: List<CrmInteractionLog> = emptyList(),
 )
 
+data class ProfileViewItem(
+    val id: String,
+    val viewerUid: String,
+    val viewerName: String,
+    val viewerCity: String,
+    val viewerGender: String,
+    val viewerTier: VerificationTier = VerificationTier.BLUE,
+    val viewedAt: String = "Just now",
+)
+
 data class QabiltooUiState(
     val currentUserId: String = "",
     val currentUserEmail: String = "",
@@ -443,9 +529,16 @@ data class QabiltooUiState(
     val moderationReports: List<ModerationReportItem> = emptyList(),
     val firestoreStories: List<SuccessStoryItem> = emptyList(),
     val unlimitedLeads: List<UnlimitedLeadItem> = emptyList(),
+    val profileViewers: List<ProfileViewItem> = emptyList(),
+    val hasLoadedSecurityStatus: Boolean = false,
+    val hasPasswordHash: Boolean = false,
+    val myPasswordHash: String? = null,
+    val flaggedGenderRecords: List<String> = emptyList(),
     val statusBanner: String? = null,
     val proposalCelebrationMemberName: String? = null,
 ) {
+    val requiresGenderCompletion: Boolean
+        get() = hasLoadedMyProfile && myProfile != null && myProfile.genderEnum == null && !isAdmin
     val isUnlimitedMember: Boolean
         get() {
             val contact = myPrivateContact
@@ -495,21 +588,34 @@ data class QabiltooUiState(
     val enforcedDiscoverGender: String?
         get() {
             if (isAdmin) return null
-            return when (myProfile?.gender?.lowercase()) {
-                "male" -> "female"
-                "female" -> "male"
-                else -> null
-            }
+            return myProfile?.genderEnum?.opposite?.name
         }
 
     /** Matchmaking profiles shown in Discover, Today's Picks & Featured (excludes self, admin, blocked & same-gender when signed in). */
     val discoverProfiles: List<MemberProfile> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val isSignedInNonAdmin = currentUserId.isNotBlank() && !isAdmin
         val requiredGender = enforcedDiscoverGender
+        if (isSignedInNonAdmin && hasLoadedMyProfile && requiredGender == null) {
+            return@lazy emptyList()
+        }
         allDirectoryProfiles.filter { member ->
             member.id != currentUserId &&
                 member.role != "admin" &&
                 member.id !in blockedProfileIds &&
-                (requiredGender == null || member.gender.equals(requiredGender, ignoreCase = true))
+                (requiredGender == null || member.genderEnum?.name == requiredGender)
+        }
+    }
+
+    val visibleProfileViewers: List<ProfileViewItem> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val isSignedInNonAdmin = currentUserId.isNotBlank() && !isAdmin
+        val requiredGender = enforcedDiscoverGender
+        if (isSignedInNonAdmin && hasLoadedMyProfile && requiredGender == null) {
+            return@lazy emptyList()
+        }
+        profileViewers.filter { view ->
+            view.viewerUid != currentUserId &&
+                view.viewerUid !in blockedProfileIds &&
+                (requiredGender == null || ProfileGender.fromRaw(view.viewerGender)?.name == requiredGender)
         }
     }
 
@@ -625,7 +731,9 @@ data class QabiltooUiState(
             }
             if (!matchesCategory) return@filter false
 
-            val matchesGender = effectiveGenderFilter == "all" || member.gender.equals(effectiveGenderFilter, ignoreCase = true)
+            val effectiveGenderNormalized = ProfileGender.fromRaw(effectiveGenderFilter)?.name ?: effectiveGenderFilter
+            val matchesGender = effectiveGenderFilter == "all" ||
+                member.genderEnum?.name.equals(effectiveGenderNormalized, ignoreCase = true)
             if (!matchesGender) return@filter false
 
             if (member.age !in af.ageMin..af.ageMax) return@filter false
@@ -638,8 +746,8 @@ data class QabiltooUiState(
 
             val matchesState = af.state == "all" ||
                 member.state.equals(af.state, ignoreCase = true) ||
-                (af.state.startsWith("Delhi") && member.state.equals("Delhi", ignoreCase = true)) ||
-                (af.state.startsWith("International") && !member.country.equals("India", ignoreCase = true))
+                (af.state.startsWith("Delhi") && (member.state.equals("Delhi", ignoreCase = true) || member.state.equals("Delhi (NCT)", ignoreCase = true))) ||
+                (WorldLocationData.isOutsideIndiaState(af.state) && (!member.country.equals("India", ignoreCase = true) || WorldLocationData.isOutsideIndiaState(member.state)))
             if (!matchesState) return@filter false
 
             val matchesCity = af.city == "all" || member.city.equals(af.city, ignoreCase = true)
@@ -653,9 +761,6 @@ data class QabiltooUiState(
 
             val matchesMotherTongue = af.motherTongue == "all" || member.motherTongue.equals(af.motherTongue, ignoreCase = true)
             if (!matchesMotherTongue) return@filter false
-
-            val matchesEthnicity = af.ethnicity == "all" || member.ethnicity.equals(af.ethnicity, ignoreCase = true)
-            if (!matchesEthnicity) return@filter false
 
             val matchesCaste = af.caste == "all" || af.caste == "Prefer Not to Say" ||
                 member.caste.equals(af.caste, ignoreCase = true) ||
@@ -746,9 +851,13 @@ data class QabiltooUiState(
     fun isPhotoUnlocked(profileId: String): Boolean {
         if (profileId == currentUserId) return true
         val profile = directoryProfileById[profileId]
-        if (profile?.photoPrivacy == "all_verified") return true
-        if (profile?.photoPrivacy == "private") return profileId in acceptedPhotoRequestProfileIds
-        return profileId in mutualMatchIds || profileId in acceptedPhotoRequestProfileIds
+        // Public photos are visible to all signed-in opposite-gender members.
+        if (profile?.photoPrivacy == "all_verified" || profile?.photoPrivacy == "public") return true
+        // Locked (and legacy mutual_or_approved) require an accepted photo request or mutual match.
+        if (profile?.photoPrivacy == "private" || profile?.photoPrivacy == "locked") {
+            return profileId in acceptedPhotoRequestProfileIds
+        }
+        return profileId in acceptedPhotoRequestProfileIds || profileId in mutualMatchIds
     }
 
     fun proposalFor(profileId: String): ProposalItem? = proposalByProfileId[profileId]

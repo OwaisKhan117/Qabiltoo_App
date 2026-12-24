@@ -112,6 +112,7 @@ import com.example.qabiltoo.AdvancedFilterState
 import com.example.qabiltoo.DiscoverFilter
 import com.example.qabiltoo.DiscoverSort
 import com.example.qabiltoo.MemberProfile
+import com.example.qabiltoo.ProfileGender
 import com.example.qabiltoo.ProposalItem
 import com.example.qabiltoo.ProposalStatus
 import com.example.qabiltoo.QabiltooSeedMembers
@@ -139,11 +140,14 @@ fun DiscoverScreen(
     onSendProposal: (String, String) -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenMatchAssistant: () -> Unit,
+    onRequestPhoto: (String) -> Unit = {},
+    onSignInClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val profiles = uiState.filteredProfiles
     val af = uiState.advancedFilters
     var proposalTarget by remember { mutableStateOf<MemberProfile?>(null) }
+    var lightboxTarget by remember { mutableStateOf<MemberProfile?>(null) }
     var showFiltersSheet by remember { mutableStateOf(false) }
     var showSearchBar by rememberSaveable { mutableStateOf(true) }
 
@@ -155,6 +159,18 @@ fun DiscoverScreen(
                 onSendProposal(target.id, note)
                 proposalTarget = null
             },
+        )
+    }
+
+    lightboxTarget?.let { target ->
+        PhotoLightboxDialog(
+            profile = target,
+            isSignedIn = !uiState.currentUserId.isNullOrBlank(),
+            photoUnlocked = uiState.isPhotoUnlocked(target.id),
+            outgoingPhotoRequest = uiState.photoRequestFor(target.id),
+            onDismiss = { lightboxTarget = null },
+            onRequestPhoto = { onRequestPhoto(target.id) },
+            onSignInClick = onSignInClick,
         )
     }
 
@@ -339,7 +355,11 @@ fun DiscoverScreen(
                     )
                     if (uiState.enforcedDiscoverGender != null) {
                         Text(
-                            text = if (uiState.enforcedDiscoverGender == "female") "Showing Brides" else "Showing Grooms",
+                            text = if (uiState.enforcedDiscoverGender.equals(ProfileGender.FEMALE.name, ignoreCase = true)) {
+                                "Showing Brides"
+                            } else {
+                                "Showing Grooms"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("discover_opposite_gender_badge"),
@@ -562,6 +582,7 @@ fun DiscoverScreen(
                         compatibilityScore = uiState.compatibilityScoreFor(member),
                         onToggleShortlist = { onToggleShortlist(member.id) },
                         onViewProfile = { onProfileClick(member.id) },
+                        onViewPhoto = { lightboxTarget = member },
                     )
                 }
             }
@@ -590,6 +611,7 @@ fun DiscoverScreen(
                         shortlisted = member.id in uiState.shortlistedIds,
                         activeProposal = activeProposal,
                         onViewProfile = { onProfileClick(member.id) },
+                        onViewPhoto = { lightboxTarget = member },
                         onToggleShortlist = { onToggleShortlist(member.id) },
                         onMessageClick = {
                             if (member.id in uiState.mutualMatchIds) {
@@ -625,6 +647,7 @@ private fun FullScreenProfileCard(
     shortlisted: Boolean,
     activeProposal: ProposalItem?,
     onViewProfile: () -> Unit,
+    onViewPhoto: () -> Unit,
     onToggleShortlist: () -> Unit,
     onMessageClick: () -> Unit,
     onInterestClick: () -> Unit,
@@ -728,7 +751,12 @@ private fun FullScreenProfileCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                VerificationBadgeChip(tier = profile.tier)
+                if (profile.hasApprovedId) {
+                    VerificationBadgeChip(tier = profile.tier)
+                } else {
+                    IdPendingBadgeChip(idStatus = profile.idStatus, idDeferred = profile.idDeferred, darkSurface = true)
+                }
+                GenderRoleBadge(genderEnum = profile.genderEnum, darkSurface = true)
                 ProfileManagementBadge(createdBy = profile.createdBy, darkSurface = true)
                 Surface(
                     color = QabiltooEmerald.copy(alpha = 0.85f),
@@ -934,6 +962,16 @@ private fun FullScreenProfileCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FullscreenActionCircle(
+                    icon = if (photoUnlocked) Icons.Filled.PhotoLibrary else Icons.Filled.Lock,
+                    label = "View Photo",
+                    containerColor = Color.Black.copy(alpha = 0.62f),
+                    iconTint = QabiltooGold,
+                    borderColor = QabiltooGold.copy(alpha = 0.7f),
+                    testTag = "view_photo_${profile.id}",
+                    onClick = onViewPhoto,
+                )
+
+                FullscreenActionCircle(
                     icon = if (shortlisted) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                     label = if (shortlisted) "Shortlisted" else "Shortlist",
                     containerColor = ActionShortlistDark.copy(alpha = 0.88f),
@@ -1055,6 +1093,7 @@ private fun CompactMemberRow(
     compatibilityScore: Int,
     onToggleShortlist: () -> Unit,
     onViewProfile: () -> Unit,
+    onViewPhoto: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -1091,7 +1130,12 @@ private fun CompactMemberRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    VerificationBadgeChip(tier = profile.tier)
+                    if (profile.hasApprovedId) {
+                        VerificationBadgeChip(tier = profile.tier)
+                    } else {
+                        IdPendingBadgeChip(idStatus = profile.idStatus, idDeferred = profile.idDeferred, darkSurface = false)
+                    }
+                    GenderRoleBadge(genderEnum = profile.genderEnum)
                     ProfileManagementBadge(createdBy = profile.createdBy)
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -1104,6 +1148,27 @@ private fun CompactMemberRow(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
+                }
+                TextButton(
+                    onClick = onViewPhoto,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("view_photo_${profile.id}"),
+                ) {
+                    Icon(
+                        imageVector = if (photoUnlocked) Icons.Filled.PhotoLibrary else Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = QabiltooEmerald,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "View Photo",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = QabiltooEmerald,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
             IconButton(
@@ -1139,21 +1204,23 @@ private fun AdvancedFiltersSheetContent(
     var draft by remember(current) { mutableStateOf(current) }
     var activePicker by remember { mutableStateOf<FilterPickerDialogState?>(null) }
 
-    val stateOptions = remember(draft.country) {
-        if (draft.country == "all") {
-            QabiltooSeedMembers.STATE_NAMES
-        } else {
-            WorldLocationData.statesForCountry(draft.country)
-        }
-    }
+    val outsideIndiaFilter = WorldLocationData.isOutsideIndiaState(draft.state)
+    val stateOptions = WorldLocationData.REGION_STATE_OPTIONS
     val cityOptions = remember(draft.country, draft.state) {
         when {
-            draft.country != "all" && draft.state != "all" ->
-                WorldLocationData.citiesFor(draft.country, draft.state)
-            draft.country != "all" ->
+            outsideIndiaFilter && draft.country != "all" ->
+                WorldLocationData.allCitiesForCountry(draft.country)
+            outsideIndiaFilter ->
+                WorldLocationData.countryNames
+                    .filter { !it.equals("India", ignoreCase = true) }
+                    .flatMap { WorldLocationData.allCitiesForCountry(it) }
+                    .distinct()
+                    .sorted()
+            draft.country != "all" && !draft.country.equals("India", ignoreCase = true) ->
                 WorldLocationData.allCitiesForCountry(draft.country)
             draft.state != "all" ->
-                QabiltooSeedMembers.citiesForState(draft.state)
+                WorldLocationData.citiesFor("India", draft.state)
+                    .ifEmpty { QabiltooSeedMembers.citiesForState(draft.state) }
             else ->
                 QabiltooSeedMembers.ALL_21_MEMBERS
                     .asSequence()
@@ -1321,14 +1388,40 @@ private fun AdvancedFiltersSheetContent(
             )
 
             SearchProfileFilterRowCard(
+                title = "Region / State",
+                selectedValue = if (draft.state == "all") "Open to all" else draft.state,
+                icon = Icons.Filled.LocationOn,
+                isCrownHighlighted = false,
+                testTagName = "filter_row_region_state",
+                onClick = {
+                    activePicker = FilterPickerDialogState(
+                        title = "Region / State",
+                        selectedValue = draft.state,
+                        options = stateOptions,
+                        onPicked = { chosen ->
+                            draft = if (WorldLocationData.isOutsideIndiaState(chosen)) {
+                                draft.copy(
+                                    state = chosen,
+                                    country = if (draft.country.equals("India", ignoreCase = true)) "all" else draft.country,
+                                    city = "all",
+                                )
+                            } else {
+                                draft.copy(state = chosen, country = "India", city = "all")
+                            }
+                        },
+                    )
+                },
+            )
+
+            SearchProfileFilterRowCard(
                 title = "Mother Tongue",
-                selectedValue = if (draft.motherTongue == "all") null else draft.motherTongue,
+                selectedValue = if (draft.motherTongue == "all") "Open to all" else draft.motherTongue,
                 icon = Icons.Filled.Translate,
-                isCrownHighlighted = true,
+                isCrownHighlighted = false,
                 testTagName = "filter_row_mother_tongue",
                 onClick = {
                     activePicker = FilterPickerDialogState(
-                        title = "Mother Tongue",
+                        title = "Mother Tongue / Language",
                         selectedValue = draft.motherTongue,
                         options = WorldLocationData.MOTHER_TONGUE_OPTIONS,
                         onPicked = { draft = draft.copy(motherTongue = it) },
@@ -1348,22 +1441,6 @@ private fun AdvancedFiltersSheetContent(
                         selectedValue = draft.nationality,
                         options = WorldLocationData.NATIONALITY_OPTIONS,
                         onPicked = { draft = draft.copy(nationality = it) },
-                    )
-                },
-            )
-
-            SearchProfileFilterRowCard(
-                title = "Ethnicity",
-                selectedValue = if (draft.ethnicity == "all") null else draft.ethnicity,
-                icon = Icons.Filled.Groups,
-                isCrownHighlighted = true,
-                testTagName = "filter_row_ethnicity",
-                onClick = {
-                    activePicker = FilterPickerDialogState(
-                        title = "Ethnicity",
-                        selectedValue = draft.ethnicity,
-                        options = WorldLocationData.ETHNICITY_OPTIONS,
-                        onPicked = { draft = draft.copy(ethnicity = it) },
                     )
                 },
             )
@@ -1439,36 +1516,27 @@ private fun AdvancedFiltersSheetContent(
             SearchSectionHeader("Location")
 
             SearchProfileFilterRowCard(
-                title = "Country",
+                title = if (outsideIndiaFilter) "Country (Outside India)" else "Country",
                 selectedValue = if (draft.country == "all") "Open to all" else draft.country,
                 icon = Icons.Filled.Public,
                 isCrownHighlighted = false,
                 testTagName = "filter_country_picker",
                 onClick = {
+                    val countryChoices = if (outsideIndiaFilter) {
+                        WorldLocationData.countryNames.filter { !it.equals("India", ignoreCase = true) }
+                    } else {
+                        WorldLocationData.countryNames
+                    }
                     activePicker = FilterPickerDialogState(
                         title = "Country",
                         selectedValue = draft.country,
-                        options = WorldLocationData.countryNames,
+                        options = countryChoices,
                         onPicked = { chosen ->
-                            draft = draft.copy(country = chosen, state = "all", city = "all")
-                        },
-                    )
-                },
-            )
-
-            SearchProfileFilterRowCard(
-                title = "State",
-                selectedValue = if (draft.state == "all") "Open to all" else draft.state,
-                icon = Icons.Filled.LocationOn,
-                isCrownHighlighted = false,
-                testTagName = "filter_state_picker",
-                onClick = {
-                    activePicker = FilterPickerDialogState(
-                        title = "State",
-                        selectedValue = draft.state,
-                        options = stateOptions,
-                        onPicked = { chosen ->
-                            draft = draft.copy(state = chosen, city = "all")
+                            draft = if (!chosen.equals("India", ignoreCase = true)) {
+                                draft.copy(country = chosen, state = WorldLocationData.OUTSIDE_INDIA_STATE, city = "all")
+                            } else {
+                                draft.copy(country = "India", state = "all", city = "all")
+                            }
                         },
                     )
                 },
@@ -1536,7 +1604,7 @@ private fun AdvancedFiltersSheetContent(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = if (enforcedDiscoverGender == "female") {
+                        text = if (enforcedDiscoverGender.equals(ProfileGender.FEMALE.name, ignoreCase = true)) {
                             "Showing Bride (Female) profiles matched for your Groom account."
                         } else {
                             "Showing Groom (Male) profiles matched for your Bride account."
@@ -1555,7 +1623,11 @@ private fun AdvancedFiltersSheetContent(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("all" to "All", "female" to "Brides", "male" to "Grooms").forEach { (key, label) ->
+                    listOf(
+                        "all" to "All",
+                        ProfileGender.FEMALE.name to "Brides (Female)",
+                        ProfileGender.MALE.name to "Grooms (Male)",
+                    ).forEach { (key, label) ->
                         FilterChip(
                             selected = draft.gender == key,
                             onClick = { draft = draft.copy(gender = key) },

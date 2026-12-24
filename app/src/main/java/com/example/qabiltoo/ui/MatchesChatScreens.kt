@@ -79,6 +79,7 @@ fun MatchesScreen(
     onAcceptProposal: (String) -> Unit,
     onDeclineProposal: (String) -> Unit,
     onRespondPhotoRequest: (requestId: String, accept: Boolean) -> Unit,
+    onRevokePhotoAccess: (requestId: String) -> Unit = {},
     onProfileClick: (String) -> Unit,
     onOpenChat: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -185,6 +186,7 @@ fun MatchesScreen(
                         photoUnlocked = uiState.isPhotoUnlocked(otherId),
                         onAccept = { onRespondPhotoRequest(req.id, true) },
                         onDecline = { onRespondPhotoRequest(req.id, false) },
+                        onRevoke = { onRevokePhotoAccess(req.id) },
                         onViewProfile = { onProfileClick(otherId) },
                     )
                 }
@@ -234,10 +236,11 @@ private fun PhotoRequestCard(
     photoUnlocked: Boolean,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
+    onRevoke: () -> Unit,
     onViewProfile: () -> Unit,
 ) {
     val displayTitle = if (request.incoming) {
-        "${request.requesterName} requested your photos"
+        request.respectfulRequestNotification(member?.genderEnum)
     } else {
         "Photo request sent to ${request.targetName}"
     }
@@ -308,6 +311,19 @@ private fun PhotoRequestCard(
                         Text("Accept")
                     }
                 }
+            } else if (request.incoming && request.status == PhotoRequestStatus.ACCEPTED) {
+                OutlinedButton(
+                    onClick = onRevoke,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("revoke_photo_${request.id}"),
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Revoke Photo Access")
+                }
             } else if (!request.incoming && request.status == PhotoRequestStatus.ACCEPTED) {
                 Button(
                     onClick = onViewProfile,
@@ -320,6 +336,13 @@ private fun PhotoRequestCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("View Unlocked Photos")
                 }
+            } else if (!request.incoming && request.isInDeclineCooldown()) {
+                val days = request.daysUntilReRequest()
+                Text(
+                    text = "Declined — you can re-request in $days day${if (days == 1) "" else "s"}.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -382,6 +405,7 @@ private fun ProposalCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         VerificationBadgeChip(tier = member.tier)
+                        GenderRoleBadge(genderEnum = member.genderEnum)
                         ProfileManagementBadge(createdBy = member.createdBy)
                         StatusPill(status = proposal.status)
                     }
@@ -568,6 +592,7 @@ fun HalalChatScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
+                GenderRoleBadge(genderEnum = activeProfile.genderEnum)
                 ProfileManagementBadge(createdBy = activeProfile.createdBy)
             }
 

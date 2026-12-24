@@ -1,7 +1,9 @@
 package com.example.qabiltoo.ui
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +20,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Diversity3
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.Person
@@ -31,13 +37,18 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -47,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,17 +66,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.qabiltoo.ExplorePage
+import com.example.qabiltoo.ProfileGender
 import com.example.qabiltoo.QabiltooUiState
 import com.example.qabiltoo.ReportStatus
 import com.example.qabiltoo.VerificationDecision
 import com.example.qabiltoo.VerificationQueueItem
 import com.example.qabiltoo.VerificationTier
+import com.example.qabiltoo.data.AuthInputValidator
+import com.example.qabiltoo.data.PasswordSecurityHelper
 import com.example.ui.theme.QabiltooEmerald
 import com.example.ui.theme.QabiltooEmeraldDeep
 import com.example.ui.theme.QabiltooGold
@@ -81,9 +103,12 @@ fun MemberProfileTabScreen(
     onOpenAdminConsole: () -> Unit,
     onRefreshAccountStatus: () -> Unit,
     onResendVerificationEmail: () -> Unit,
+    onChangePassword: (Context, String, String, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _, _, cb -> cb(Result.success(Unit)) },
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
     val myProfile = uiState.myProfile
     val privateContact = uiState.myPrivateContact
     val mySubmissions = uiState.verificationQueue.filter { it.profileId == uiState.currentUserId }
@@ -96,6 +121,21 @@ fun MemberProfileTabScreen(
     var docSummary by rememberSaveable { mutableStateOf("Government ID (Aadhaar / Passport) + Selfie") }
     var waliNote by rememberSaveable { mutableStateOf("Father / Family reference confirmed") }
     var requestedTier by rememberSaveable { mutableStateOf(VerificationTier.GOLD) }
+
+    if (showChangePasswordDialog) {
+        ChangePasswordDialog(
+            hasExistingHash = uiState.hasPasswordHash,
+            onDismiss = { showChangePasswordDialog = false },
+            onSubmit = { currentPwd, newPwd, confirmPwd, onResult ->
+                onChangePassword(context, currentPwd, newPwd, confirmPwd) { result ->
+                    if (result.isSuccess) {
+                        showChangePasswordDialog = false
+                    }
+                    onResult(result)
+                }
+            },
+        )
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -174,6 +214,7 @@ fun MemberProfileTabScreen(
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         VerificationBadgeChip(tier = it.tier)
+                                        GenderRoleBadge(genderEnum = it.genderEnum, darkSurface = true)
                                         ProfileManagementBadge(createdBy = it.createdBy, darkSurface = true)
                                     }
                                 }
@@ -670,6 +711,119 @@ fun MemberProfileTabScreen(
             }
         }
 
+        // 8b. Recent Profile Viewers (Opposite-Gender Filtered)
+        if (uiState.visibleProfileViewers.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_tab_viewers_card"),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(18.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Who Viewed My Profile (${uiState.visibleProfileViewers.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        uiState.visibleProfileViewers.take(6).forEach { viewer ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPreviewPublicProfile(viewer.viewerUid) }
+                                    .testTag("profile_viewer_row_${viewer.viewerUid}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = viewer.viewerName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                            GenderRoleBadge(genderEnum = ProfileGender.fromRaw(viewer.viewerGender))
+                                        }
+                                        Text(
+                                            text = "${viewer.viewerCity} · ${viewer.viewedAt}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    VerificationBadgeChip(tier = viewer.viewerTier)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8b. Appearance (Daylight Mode / Night Mode)
+        item {
+            AppearanceModeSelectorCard(
+                modifier = Modifier.testTag("profile_appearance_card"),
+            )
+        }
+
+        // 8c. Account Security & Change Password
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Account Security & Password",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (uiState.hasPasswordHash) {
+                                "Salted PBKDF2-SHA256 password active · Guardian login supported"
+                            } else {
+                                "Set a password so you or your guardian can sign in directly"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    OutlinedButton(
+                        onClick = { showChangePasswordDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("profile_change_password_button"),
+                    ) {
+                        Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (uiState.hasPasswordHash) "Change Password" else "Set Password")
+                    }
+                }
+            }
+        }
+
         // 9. Sign Out Button
         item {
             OutlinedButton(
@@ -687,6 +841,199 @@ fun MemberProfileTabScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ChangePasswordDialog(
+    hasExistingHash: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (currentPassword: String, newPassword: String, confirmPassword: String, onResult: (Result<Unit>) -> Unit) -> Unit,
+) {
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showCurrent by remember { mutableStateOf(false) }
+    var showNew by remember { mutableStateOf(false) }
+    var showConfirm by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val strength = remember(newPassword) { PasswordSecurityHelper.evaluatePasswordStrength(newPassword) }
+    val passwordValidation = remember(newPassword, confirmPassword) {
+        AuthInputValidator.validatePasswordWithConfirmation(newPassword, confirmPassword)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (hasExistingHash) "Change Account Password" else "Set Account Password",
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                errorMessage?.let { err ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                        )
+                    }
+                }
+                if (hasExistingHash) {
+                    OutlinedTextField(
+                        value = currentPassword,
+                        onValueChange = { currentPassword = it.take(128); errorMessage = null },
+                        label = { Text("Current Password") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = if (showCurrent) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showCurrent = !showCurrent },
+                                modifier = Modifier.testTag("change_password_current_toggle"),
+                            ) {
+                                Icon(
+                                    imageVector = if (showCurrent) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showCurrent) "Hide current password" else "Show current password",
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("change_password_current_input"),
+                    )
+                }
+                OutlinedTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it.take(128); errorMessage = null },
+                    label = { Text("Password (min 8 chars) *") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = if (showNew) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showNew = !showNew },
+                            modifier = Modifier.testTag("change_password_new_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = if (showNew) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (showNew) "Hide password" else "Show password",
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_password_new_input"),
+                )
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it.take(128); errorMessage = null },
+                    label = { Text("Confirm Password *") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = if (showConfirm) VisualTransformation.None else PasswordVisualTransformation(),
+                    isError = confirmPassword.isNotEmpty() && newPassword != confirmPassword,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showConfirm = !showConfirm },
+                            modifier = Modifier.testTag("change_password_confirm_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = if (showConfirm) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (showConfirm) "Hide confirm password" else "Show confirm password",
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("change_password_confirm_input"),
+                )
+                if (confirmPassword.isNotEmpty()) {
+                    val passwordsMatch = newPassword == confirmPassword
+                    Text(
+                        text = if (passwordsMatch) "Passwords match" else "Passwords do not match",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (passwordsMatch) QabiltooEmerald else MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("change_password_match_message"),
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val generated = PasswordSecurityHelper.generateSecurePassword(16)
+                        newPassword = generated
+                        confirmPassword = generated
+                        showNew = true
+                        showConfirm = true
+                        errorMessage = null
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("change_password_generate_button"),
+                ) {
+                    Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Generate secure password", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                LinearProgressIndicator(
+                    progress = { strength.progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                )
+                Text(
+                    text = "Strength: ${strength.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving && passwordValidation.isValid,
+                onClick = {
+                    if (!passwordValidation.isValid) {
+                        errorMessage = passwordValidation.error
+                        return@Button
+                    }
+                    isSaving = true
+                    errorMessage = null
+                    onSubmit(currentPassword, newPassword, confirmPassword) { res ->
+                        isSaving = false
+                        res.onFailure { err ->
+                            errorMessage = err.localizedMessage ?: "Failed to update password."
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("change_password_save_button"),
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                } else {
+                    Text("Update Password")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

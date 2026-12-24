@@ -8,6 +8,8 @@ import com.example.qabiltoo.MemberProfile
 import com.example.qabiltoo.ModerationReportItem
 import com.example.qabiltoo.PhotoRequestItem
 import com.example.qabiltoo.PhotoRequestStatus
+import com.example.qabiltoo.ProfileGender
+import com.example.qabiltoo.ProfileViewItem
 import com.example.qabiltoo.ProposalItem
 import com.example.qabiltoo.ProposalStatus
 import com.example.qabiltoo.ReportStatus
@@ -17,6 +19,7 @@ import com.example.qabiltoo.UnlimitedLeadStage
 import com.example.qabiltoo.VerificationDecision
 import com.example.qabiltoo.VerificationQueueItem
 import com.example.qabiltoo.VerificationTier
+import com.example.qabiltoo.WorldLocationData
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -43,14 +46,13 @@ data class ProfileDoc(
     val displayName: String = "",
     val initials: String = "",
     val age: Long = 26L,
-    val gender: String = "female",
+    val gender: String = "",
     val height: String = "5 ft 6 in",
     val maritalStatus: String = "Never Married",
     val onBehalfOf: String = "self",
     val createdBy: String = "",
     val nationality: String = "Indian",
     val motherTongue: String = "Urdu",
-    val ethnicity: String = "North Indian / South Asian",
     val caste: String = "",
     val city: String = "",
     val state: String = "",
@@ -88,6 +90,8 @@ data class ProfileDoc(
     val contactVisibility: String = "after_accept",
     val role: String = "member",
     val active: Boolean = true,
+    val idStatus: String = "NOT_SUBMITTED",
+    val idDeferred: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -103,20 +107,29 @@ data class ProfileDoc(
             onBehalfOf = onBehalfOf,
             waliRelation = waliRelation,
         )
+        val resolvedGender = ProfileGender.fromRaw(gender)?.name ?: gender.trim()
+        val resolvedCountry = country.ifBlank { "India" }
+        val resolvedState = WorldLocationData.normalizeRegionState(state, resolvedCountry)
+        val resolvedCity = city.ifBlank { "India" }
+        val resolvedMotherTongue = WorldLocationData.normalizeMotherTongue(
+            raw = motherTongue.ifBlank { seedMatch?.motherTongue ?: "" },
+            city = resolvedCity,
+            state = resolvedState,
+        )
         return MemberProfile(
             id = uid,
             fullName = fullName.ifBlank { seedMatch?.fullName ?: displayName.ifBlank { "Member" } },
             displayName = displayName.ifBlank { "Member" },
             initials = initials.ifBlank { computeInitials(displayName) },
             age = age.toInt().coerceIn(18, 90),
-            gender = if (gender == "male") "male" else "female",
+            gender = resolvedGender,
             height = height.ifBlank { "5 ft 6 in" },
             maritalStatus = maritalStatus.ifBlank { "Never Married" },
             onBehalfOf = resolvedCreatedBy.onBehalfOfValue,
             createdBy = resolvedCreatedBy,
-            city = city.ifBlank { "India" },
-            state = state,
-            country = country.ifBlank { "India" },
+            city = resolvedCity,
+            state = resolvedState,
+            country = resolvedCountry,
             profession = profession.ifBlank { "Professional" },
             education = education.ifBlank { "Graduate" },
             income = income,
@@ -159,9 +172,10 @@ data class ProfileDoc(
             isSeededDemo = seedMatch != null,
             createdAtMillis = createdAt?.toDate()?.time ?: 0L,
             nationality = nationality.ifBlank { seedMatch?.nationality ?: "Indian" },
-            motherTongue = motherTongue.ifBlank { seedMatch?.motherTongue ?: "Urdu" },
-            ethnicity = ethnicity.ifBlank { seedMatch?.ethnicity ?: "North Indian / South Asian" },
+            motherTongue = resolvedMotherTongue,
             caste = caste.ifBlank { seedMatch?.caste ?: "" },
+            idStatus = idStatus.ifBlank { "NOT_SUBMITTED" },
+            idDeferred = idDeferred,
         )
     }
 }
@@ -222,6 +236,7 @@ data class PhotoRequestDoc(
     @DocumentId val id: String = "",
     val requesterUid: String = "",
     val requesterName: String = "",
+    val requesterGender: String = "",
     val targetUid: String = "",
     val targetName: String = "",
     val participantUids: List<String> = emptyList(),
@@ -241,6 +256,8 @@ data class PhotoRequestDoc(
             incoming = incoming,
             status = parsed,
             createdAt = formatTimestampShort(createdAt ?: updatedAt),
+            updatedAtMs = (updatedAt ?: createdAt)?.toDate()?.time ?: 0L,
+            requesterGender = requesterGender,
         )
     }
 }
@@ -291,6 +308,15 @@ data class VerificationRequestDoc(
     val waliContactStatus: String = "",
     val targetTier: String = "GREEN",
     val decision: String = "PENDING",
+    val lastFourDigits: String = "",
+    val dpdpConsent: Boolean = false,
+    val rejectionReason: String = "",
+    val hasFrontFile: Boolean = false,
+    val hasBackFile: Boolean = false,
+    val guardianDocSubmitted: Boolean = false,
+    val frontDocId: String = "",
+    val backDocId: String = "",
+    val guardianDocId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -308,9 +334,34 @@ data class VerificationRequestDoc(
             submittedAt = formatTimestampShort(createdAt ?: updatedAt),
             targetTier = tier,
             decision = parsedDecision,
+            lastFourDigits = lastFourDigits,
+            dpdpConsent = dpdpConsent,
+            rejectionReason = rejectionReason,
+            hasFrontFile = hasFrontFile,
+            hasBackFile = hasBackFile,
+            guardianDocSubmitted = guardianDocSubmitted,
+            frontDocId = frontDocId,
+            backDocId = backDocId,
+            guardianDocId = guardianDocId,
         )
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class PrivateIdDocumentDoc(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val docType: String = "",
+    val side: String = "front",
+    val fileName: String = "",
+    val mimeType: String = "image/jpeg",
+    val lastFourDigits: String = "",
+    val encodedDataUri: String = "",
+    val sizeBytes: Long = 0L,
+    val dpdpConsent: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -411,6 +462,29 @@ data class UnlimitedLeadDoc(
             activityAt = formatTimestampShort(activityAt ?: updatedAt ?: createdAt),
         )
     }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ProfileViewDoc(
+    @DocumentId val id: String = "",
+    val viewerUid: String = "",
+    val viewedUid: String = "",
+    val viewerName: String = "",
+    val viewerCity: String = "",
+    val viewerGender: String = "",
+    val viewerTier: String = "BLUE",
+    @ServerTimestamp val viewedAt: Timestamp? = null,
+) {
+    fun toProfileViewItem(): ProfileViewItem = ProfileViewItem(
+        id = id,
+        viewerUid = viewerUid,
+        viewerName = viewerName.ifBlank { "Member" },
+        viewerCity = viewerCity.ifBlank { "India" },
+        viewerGender = ProfileGender.fromRaw(viewerGender)?.name ?: viewerGender,
+        viewerTier = VerificationTier.entries.firstOrNull { it.name == viewerTier } ?: VerificationTier.BLUE,
+        viewedAt = formatTimestampShort(viewedAt),
+    )
 }
 
 fun computeInitials(name: String): String {

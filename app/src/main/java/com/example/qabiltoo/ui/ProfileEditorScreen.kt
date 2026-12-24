@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,9 +62,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.qabiltoo.ProfileCreatedBy
+import com.example.qabiltoo.ProfileGender
 import com.example.qabiltoo.QabiltooSeedMembers
 import com.example.qabiltoo.QabiltooUiState
 import com.example.qabiltoo.WorldLocationData
+import com.example.qabiltoo.data.AuthInputValidator
 import com.example.qabiltoo.data.PhoneAuthHelper
 import com.example.ui.theme.QabiltooGold
 
@@ -109,6 +112,8 @@ fun ProfileEditorOverlay(
         fatherOccupationOther: String,
         photoGallery: List<String>,
         photoPrivacy: String,
+        nationality: String,
+        motherTongue: String,
         phoneCountryCode: String,
         phone: String,
         waliName: String,
@@ -118,6 +123,16 @@ fun ProfileEditorOverlay(
         includeWaliFromStart: Boolean,
     ) -> Unit,
     onDeleteAccount: () -> Unit,
+    onUploadIdDocument: (
+        docType: String,
+        lastFourDigits: String,
+        frontDoc: com.example.qabiltoo.data.ValidatedIdDocument,
+        backDoc: com.example.qabiltoo.data.ValidatedIdDocument?,
+        guardianDoc: com.example.qabiltoo.data.ValidatedIdDocument?,
+        dpdpConsent: Boolean,
+        onComplete: (Boolean) -> Unit,
+    ) -> Unit = { _, _, _, _, _, _, cb -> cb(false) },
+    onDeferIdUpload: ((Boolean) -> Unit) -> Unit = { cb -> cb(true) },
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
@@ -126,16 +141,33 @@ fun ProfileEditorOverlay(
     val contact = uiState.myPrivateContact
     val profileKey = existing?.id ?: "new_profile"
     val contactKey = contact?.updatedAt?.seconds ?: contact?.userId ?: "new_contact"
-    val genderLocked = existing != null
+    val genderLocked = existing?.genderEnum != null
 
     // Section 0: Multiple Profile Photos & Privacy
     var photoGallery by remember(profileKey) { mutableStateOf(existing?.photoGallery.orEmpty()) }
-    var photoPrivacy by rememberSaveable(profileKey) { mutableStateOf(existing?.photoPrivacy ?: "mutual_or_approved") }
+    var photoPrivacy by rememberSaveable(profileKey) {
+        mutableStateOf(
+            if (existing?.photoPrivacy == "all_verified") "all_verified" else "private",
+        )
+    }
 
-    // Section 1: Basic Information & Worldwide Location
+    // Section 0b: Government ID Verification Status & Replacement (Private Vault, DPDP Act 2023)
+    var idDocType by rememberSaveable(profileKey) { mutableStateOf("Aadhaar") }
+    var idLastFour by rememberSaveable(profileKey) { mutableStateOf("") }
+    var idFrontDoc by remember(profileKey) { mutableStateOf<com.example.qabiltoo.data.ValidatedIdDocument?>(null) }
+    var idBackDoc by remember(profileKey) { mutableStateOf<com.example.qabiltoo.data.ValidatedIdDocument?>(null) }
+    var idGuardianDoc by remember(profileKey) { mutableStateOf<com.example.qabiltoo.data.ValidatedIdDocument?>(null) }
+    var idDpdpConsent by rememberSaveable(profileKey) { mutableStateOf(false) }
+    var isUploadingId by remember { mutableStateOf(false) }
+    var idUploadMessage by remember { mutableStateOf<String?>(null) }
+    val latestIdRequest = remember(uiState.verificationQueue, uiState.currentUserId) {
+        uiState.verificationQueue.firstOrNull { it.profileId == uiState.currentUserId }
+    }
+
+    // Section 1: Basic Information, Region/State & Mother Tongue
     var fullName by rememberSaveable(profileKey) { mutableStateOf(existing?.fullName ?: existing?.displayName ?: "") }
     var ageText by rememberSaveable(profileKey) { mutableStateOf((existing?.age ?: 26).toString()) }
-    var gender by rememberSaveable(profileKey) { mutableStateOf(existing?.gender ?: "female") }
+    var gender by rememberSaveable(profileKey) { mutableStateOf(existing?.genderEnum?.name ?: "") }
     var height by rememberSaveable(profileKey) { mutableStateOf(existing?.height ?: "5 ft 6 in") }
     var maritalStatus by rememberSaveable(profileKey) { mutableStateOf(existing?.maritalStatus ?: "Never Married") }
     var createdBy by rememberSaveable(profileKey) {
@@ -144,11 +176,27 @@ fun ProfileEditorOverlay(
     var onBehalfOf by rememberSaveable(profileKey) { mutableStateOf(createdBy.onBehalfOfValue) }
 
     var country by rememberSaveable(profileKey) { mutableStateOf(existing?.country?.ifBlank { "India" } ?: "India") }
-    var state by rememberSaveable(profileKey) { mutableStateOf(existing?.state?.ifBlank { "Telangana" } ?: "Telangana") }
+    var abroadCountry by rememberSaveable(profileKey) {
+        mutableStateOf(existing?.country?.takeIf { !it.equals("India", ignoreCase = true) && it.isNotBlank() } ?: "United Arab Emirates")
+    }
+    var state by rememberSaveable(profileKey) {
+        mutableStateOf(
+            WorldLocationData.normalizeRegionState(existing?.state, existing?.country).ifBlank { "Telangana" },
+        )
+    }
     var city by rememberSaveable(profileKey) { mutableStateOf(existing?.city?.ifBlank { "Hyderabad" } ?: "Hyderabad") }
+    var motherTongue by rememberSaveable(profileKey) {
+        mutableStateOf(
+            WorldLocationData.normalizeMotherTongue(existing?.motherTongue, existing?.city, existing?.state),
+        )
+    }
+    var nationality by rememberSaveable(profileKey) {
+        mutableStateOf(existing?.nationality?.ifBlank { "Indian" } ?: "Indian")
+    }
     var profession by rememberSaveable(profileKey) { mutableStateOf(existing?.profession ?: "") }
     var education by rememberSaveable(profileKey) { mutableStateOf(existing?.education ?: "Bachelor") }
     var income by rememberSaveable(profileKey) { mutableStateOf(existing?.income ?: "₹10–15 LPA") }
+    var editorError by remember { mutableStateOf<String?>(null) }
 
     // Section 2: Religious & Deen
     var sect by rememberSaveable(profileKey) { mutableStateOf(existing?.sect?.ifBlank { "Sunni" } ?: "Sunni") }
@@ -206,8 +254,14 @@ fun ProfileEditorOverlay(
     var includeWali by rememberSaveable(contactKey) { mutableStateOf(contact?.includeWaliFromStart ?: true) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    val availableStates = remember(country) { WorldLocationData.statesForCountry(country) }
-    val availableCities = remember(country, state) { WorldLocationData.citiesFor(country, state) }
+    val outsideIndiaSelected = WorldLocationData.isOutsideIndiaState(state)
+    val availableCities = remember(outsideIndiaSelected, abroadCountry, state) {
+        if (outsideIndiaSelected) {
+            WorldLocationData.countryForName(abroadCountry)?.statesAndCities?.values?.flatten().orEmpty()
+        } else {
+            WorldLocationData.citiesFor("India", state)
+        }
+    }
 
     if (showDeleteConfirm) {
         AlertDialog(
@@ -294,6 +348,117 @@ fun ProfileEditorOverlay(
                 )
             }
 
+            // Section 0b: Government ID Verification Status & Replace
+            EditorSectionHeader("Government ID Verification (Private Vault)")
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, QabiltooGold.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    IdDocumentUploadSection(
+                        docType = idDocType,
+                        onDocTypeChange = { idDocType = it },
+                        lastFourDigits = idLastFour,
+                        onLastFourDigitsChange = { idLastFour = it },
+                        frontDoc = idFrontDoc,
+                        onFrontDocSelected = {
+                            idFrontDoc = it
+                            idUploadMessage = null
+                        },
+                        backDoc = idBackDoc,
+                        onBackDocSelected = { idBackDoc = it },
+                        guardianDoc = idGuardianDoc,
+                        onGuardianDocSelected = { idGuardianDoc = it },
+                        isFamilyManaged = createdBy.isFamilyManaged,
+                        dpdpConsentAccepted = idDpdpConsent,
+                        onDpdpConsentChange = { idDpdpConsent = it },
+                        existingStatus = latestIdRequest?.decision?.name
+                            ?: existing?.idStatus?.ifBlank { "NOT_SUBMITTED" },
+                        existingRejectionReason = latestIdRequest?.rejectionReason,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            enabled = idFrontDoc != null && idDpdpConsent && !isUploadingId,
+                            onClick = {
+                                val front = idFrontDoc ?: return@Button
+                                isUploadingId = true
+                                idUploadMessage = null
+                                onUploadIdDocument(
+                                    idDocType,
+                                    idLastFour,
+                                    front,
+                                    idBackDoc,
+                                    idGuardianDoc,
+                                    idDpdpConsent,
+                                ) { ok ->
+                                    isUploadingId = false
+                                    idUploadMessage = if (ok) {
+                                        "ID uploaded securely to private vault for review."
+                                    } else {
+                                        "Could not upload ID. Please check your connection and try again."
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .height(48.dp)
+                                .testTag("editor_upload_id_button"),
+                        ) {
+                            Text(
+                                text = if (isUploadingId) "Uploading..." else "Submit ID",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            enabled = !isUploadingId,
+                            onClick = {
+                                isUploadingId = true
+                                idUploadMessage = null
+                                onDeferIdUpload { ok ->
+                                    isUploadingId = false
+                                    idUploadMessage = if (ok) {
+                                        "Saved as Upload Later. Upload your ID anytime to unlock your Verified badge."
+                                    } else {
+                                        "Could not save your preference. Please try again."
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("editor_upload_later_button"),
+                        ) {
+                            Text(
+                                text = "Upload Later",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    idUploadMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
             // Section 1: Basic Information & Worldwide Location
             EditorSectionHeader("1. Basic Information & Location")
 
@@ -338,26 +503,33 @@ fun ProfileEditorOverlay(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Profile Role: ${if (gender == "female") "Bride (Female)" else "Groom (Male)"} — locked after registration for community integrity.",
+                            text = "Profile Role: ${if (gender == ProfileGender.FEMALE.name) "Bride (Female)" else "Groom (Male)"} — locked after registration for community integrity.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             } else {
+                Text(
+                    text = "Registering as (Required) *",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.error.takeIf { gender.isBlank() } ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     FilterChip(
-                        selected = gender == "female",
-                        onClick = { gender = "female" },
+                        selected = gender == ProfileGender.FEMALE.name,
+                        onClick = { gender = ProfileGender.FEMALE.name; editorError = null },
                         label = { Text("Bride (Female)") },
+                        modifier = Modifier.testTag("editor_gender_female"),
                     )
                     FilterChip(
-                        selected = gender == "male",
-                        onClick = { gender = "male" },
+                        selected = gender == ProfileGender.MALE.name,
+                        onClick = { gender = ProfileGender.MALE.name; editorError = null },
                         label = { Text("Groom (Male)") },
+                        modifier = Modifier.testTag("editor_gender_male"),
                     )
                 }
             }
@@ -416,41 +588,77 @@ fun ProfileEditorOverlay(
             }
 
             SearchableLocationField(
-                label = "Country",
-                value = country,
-                options = WorldLocationData.countryNames,
-                placeholder = "Search Country (India, UAE, Saudi Arabia, UK...)",
-                onSelected = { pickedCountry ->
-                    country = pickedCountry
-                    val nextStates = WorldLocationData.statesForCountry(pickedCountry)
-                    val nextState = nextStates.firstOrNull().orEmpty()
-                    state = nextState
-                    val nextCities = WorldLocationData.citiesFor(pickedCountry, nextState)
-                    city = nextCities.firstOrNull().orEmpty()
-                },
-                testTagName = "editor_country_picker",
-            )
-            SearchableLocationField(
-                label = "State / Province / Region",
+                label = "Region / State *",
                 value = state,
-                options = availableStates,
-                placeholder = "Search State or Region",
+                options = WorldLocationData.REGION_STATE_OPTIONS,
+                placeholder = "Search Indian State / UT or Outside India",
                 onSelected = { pickedState ->
                     state = pickedState
-                    val nextCities = WorldLocationData.citiesFor(country, pickedState)
-                    if (nextCities.isNotEmpty() && city !in nextCities) {
-                        city = nextCities.first()
+                    if (WorldLocationData.isOutsideIndiaState(pickedState)) {
+                        val nextCountry = abroadCountry.ifBlank { "United Arab Emirates" }
+                        abroadCountry = nextCountry
+                        country = nextCountry
+                        val nextCities = WorldLocationData.countryForName(nextCountry)
+                            ?.statesAndCities?.values?.flatten().orEmpty()
+                        if (nextCities.isNotEmpty() && city !in nextCities) {
+                            city = nextCities.first()
+                        }
+                    } else {
+                        country = "India"
+                        val nextCities = WorldLocationData.citiesFor("India", pickedState)
+                        if (nextCities.isNotEmpty() && city !in nextCities) {
+                            city = nextCities.first()
+                        }
                     }
+                    editorError = null
                 },
                 testTagName = "editor_state_picker",
             )
+            if (outsideIndiaSelected) {
+                val nonIndiaCountries = remember {
+                    WorldLocationData.countryNames.filter { !it.equals("India", ignoreCase = true) }
+                }
+                SearchableLocationField(
+                    label = "Country (NRI / Gulf / Abroad) *",
+                    value = abroadCountry,
+                    options = nonIndiaCountries,
+                    placeholder = "Search Country (UAE, Saudi Arabia, UK, US...)",
+                    onSelected = { pickedCountry ->
+                        abroadCountry = pickedCountry
+                        country = pickedCountry
+                        val nextCities = WorldLocationData.countryForName(pickedCountry)
+                            ?.statesAndCities?.values?.flatten().orEmpty()
+                        if (nextCities.isNotEmpty()) {
+                            city = nextCities.first()
+                        }
+                        editorError = null
+                    },
+                    testTagName = "editor_country_picker",
+                )
+            }
             SearchableLocationField(
-                label = "City / Town",
+                label = "City / Town *",
                 value = city,
                 options = availableCities,
                 placeholder = "Search City or type custom location",
-                onSelected = { city = it },
+                onSelected = { city = it; editorError = null },
                 testTagName = "editor_city_picker",
+            )
+            SearchableLocationField(
+                label = "Mother Tongue / Language *",
+                value = motherTongue,
+                options = WorldLocationData.MOTHER_TONGUE_OPTIONS,
+                placeholder = "Select Mother Tongue",
+                onSelected = { motherTongue = it; editorError = null },
+                testTagName = "editor_mother_tongue_picker",
+            )
+            SearchableLocationField(
+                label = "Nationality",
+                value = nationality,
+                options = WorldLocationData.NATIONALITY_OPTIONS,
+                placeholder = "Select Nationality",
+                onSelected = { nationality = it; editorError = null },
+                testTagName = "editor_nationality_picker",
             )
 
             // Section 2: Religious & Deen Profile
@@ -521,7 +729,7 @@ fun ProfileEditorOverlay(
                 }
             }
 
-            if (gender == "female") {
+            if (gender == ProfileGender.FEMALE.name) {
                 Text(text = "Hijab / Modesty", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(QabiltooSeedMembers.HIJAB_OPTIONS) { h ->
@@ -855,11 +1063,50 @@ fun ProfileEditorOverlay(
             }
         }
 
+        editorError?.let { err ->
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                )
+            }
+        }
+
         Button(
             onClick = {
+                val parsedGender = ProfileGender.fromRaw(gender)
+                val genderCheck = AuthInputValidator.validateGenderSelection(parsedGender)
+                if (!genderCheck.isValid || parsedGender == null) {
+                    editorError = genderCheck.error
+                    return@Button
+                }
+                val effectiveCountry = if (outsideIndiaSelected) abroadCountry.trim() else "India"
+                val locCheck = AuthInputValidator.validateLocationAndMotherTongue(
+                    state = state,
+                    country = effectiveCountry,
+                    city = city,
+                    motherTongue = motherTongue,
+                )
+                if (!locCheck.isValid) {
+                    editorError = locCheck.error
+                    return@Button
+                }
+                val guardianCheck = AuthInputValidator.validateGuardianFields(createdBy, waliName, waliRelation)
+                if (!guardianCheck.isValid) {
+                    editorError = guardianCheck.error
+                    return@Button
+                }
+
+                editorError = null
                 val cleanFull = fullName.trim().ifBlank { "Member" }
                 val masked = QabiltooSeedMembers.maskDisplayName(cleanFull)
-                val normalizedState = if (state == "Delhi (NCT)") "Delhi" else state
                 val combinedSect = "$sect • $religiousLevel"
                 val formattedPhone = phone.trim().takeIf { it.isNotBlank() }?.let {
                     PhoneAuthHelper.formatE164(phoneCountryCode, it)
@@ -871,14 +1118,14 @@ fun ProfileEditorOverlay(
                     masked,
                     cleanFull,
                     ageText.toIntOrNull()?.coerceIn(18, 75) ?: 26,
-                    gender,
+                    parsedGender.name,
                     height.ifBlank { "5 ft 6 in" },
                     maritalStatus,
                     createdBy.onBehalfOfValue,
                     createdBy.name,
                     city.trim().ifBlank { "Hyderabad" },
-                    normalizedState,
-                    country.trim().ifBlank { "India" },
+                    state,
+                    effectiveCountry.ifBlank { "India" },
                     profession.trim().ifBlank { "Professional" },
                     education.trim().ifBlank { "Bachelor" },
                     income,
@@ -889,7 +1136,7 @@ fun ProfileEditorOverlay(
                     combinedSect,
                     prayerHabit.ifBlank { "5 times daily" },
                     quranLevel.ifBlank { "Reads regularly" },
-                    if (gender == "female") hijabBeard else "",
+                    if (parsedGender == ProfileGender.FEMALE) hijabBeard else "",
                     nikahTimeline.ifBlank { "Within 6–12 months" },
                     openToRelocate,
                     waliRelation.ifBlank { "Father" },
@@ -904,6 +1151,8 @@ fun ProfileEditorOverlay(
                     if (fatherOccupation == "Other") fatherOccupationOther.trim() else "",
                     photoGallery,
                     photoPrivacy,
+                    nationality,
+                    motherTongue,
                     phoneCountryCode,
                     formattedPhone,
                     waliName.trim(),

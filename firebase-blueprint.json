@@ -10,7 +10,7 @@
         "displayName": { "type": "string" },
         "initials": { "type": "string" },
         "age": { "type": "integer" },
-        "gender": { "type": "string", "enum": ["male", "female"] },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE"] },
         "height": { "type": "string" },
         "maritalStatus": { "type": "string" },
         "onBehalfOf": { "type": "string", "enum": ["self", "family"] },
@@ -51,7 +51,6 @@
         "contactVisibility": { "type": "string", "enum": ["after_accept", "private", "open"] },
         "nationality": { "type": "string" },
         "motherTongue": { "type": "string" },
-        "ethnicity": { "type": "string" },
         "caste": { "type": "string" },
         "role": { "type": "string", "enum": ["member", "admin"] },
         "active": { "type": "boolean" },
@@ -240,6 +239,20 @@
         "updatedAt": { "type": "timestamp" }
       },
       "required": ["userId", "hash", "algorithm", "updatedAt"]
+    },
+    "ProfileView": {
+      "description": "Profile view record enabling Who Viewed Me with opposite-gender read enforcement.",
+      "type": "object",
+      "properties": {
+        "viewerUid": { "type": "string" },
+        "viewedUid": { "type": "string" },
+        "viewerName": { "type": "string" },
+        "viewerCity": { "type": "string" },
+        "viewerGender": { "type": "string", "enum": ["MALE", "FEMALE"] },
+        "viewerTier": { "type": "string", "enum": ["BLUE", "GREEN", "GOLD"] },
+        "viewedAt": { "type": "timestamp" }
+      },
+      "required": ["viewerUid", "viewedUid", "viewerName", "viewerCity", "viewerGender", "viewerTier", "viewedAt"]
     }
   },
   "firestore": {
@@ -286,6 +299,10 @@
     "/unlimitedLeads/{leadId}": {
       "schema": { "$ref": "#/entities/UnlimitedLead" },
       "description": "Unlimited membership plan visitors, interested leads, and purchased members tracked in Admin Panel"
+    },
+    "/profileViews/{viewId}": {
+      "schema": { "$ref": "#/entities/ProfileView" },
+      "description": "Profile views scoped to viewer, viewed member (opposite-gender filtered), and admin"
     },
     "/admins/{adminUid}": {
       "schema": { "type": "object" },

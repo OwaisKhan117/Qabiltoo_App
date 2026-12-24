@@ -122,8 +122,8 @@ fun UnlimitedUpgradeDialog(
                     }
                 }
 
-                if (selectedPlanForConfirm != null) {
-                    val chosen = selectedPlanForConfirm!!
+                val chosen = selectedPlanForConfirm
+                if (chosen != null) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
                         border = BorderStroke(1.5.dp, QabiltooEmerald),

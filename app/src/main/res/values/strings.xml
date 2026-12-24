@@ -20,4 +20,10 @@
     <string name="cd_reset_assistant">Start a new AI Matchmaker conversation</string>
     <string name="ai_matchmaker_title">Qabiltoo Matchmaker AI</string>
     <string name="ai_matchmaker_subtitle">Find matches by maslak, city, profession &amp; values</string>
+    <string name="theme_appearance_title">Appearance</string>
+    <string name="theme_appearance_subtitle">Switch between warm ivory daylight and emerald night background</string>
+    <string name="theme_daylight_mode">Daylight Mode</string>
+    <string name="theme_night_mode">Night Mode</string>
+    <string name="cd_switch_to_daylight">Switch to Daylight Mode</string>
+    <string name="cd_switch_to_night">Switch to Night Mode</string>
 </resources>

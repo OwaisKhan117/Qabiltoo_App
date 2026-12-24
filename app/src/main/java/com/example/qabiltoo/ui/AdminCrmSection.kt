@@ -512,7 +512,7 @@ fun AdminMemberCrmCard(
                     }
 
                     Text(
-                        text = "${if (member.gender.equals("female", true)) "Bride" else "Groom"} · ${member.city}, ${member.country} · ${member.maritalStatus}",
+                        text = "${member.genderBadgeLabel} (${member.genderDetailLabel}) · ${member.city}, ${member.state} · ${member.motherTongue} · ${member.maritalStatus}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -543,6 +543,7 @@ fun AdminMemberCrmCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 VerificationBadgeChip(tier = member.tier)
+                GenderRoleBadge(genderEnum = member.genderEnum)
                 ProfileManagementBadge(createdBy = member.createdBy)
                 TrustScorePill(score = member.trustScore)
                 Surface(
